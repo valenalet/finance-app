@@ -1,0 +1,356 @@
+// Страница «Финансы» в Telegram: форма записи, история, статистика.
+// Таблицу читает и пишет Apps Script (apps-script/Api.js); курсы и комиссии для подсказок считает apps-script/Logic.js.
+// Без ?api= страница работает на подделках из mock.js
+(() => {
+  'use strict';
+  const tg = window.Telegram && Telegram.WebApp && Telegram.WebApp.initData ? Telegram.WebApp : null;
+  const API = new URLSearchParams(location.search).get('api') || '';
+  const V = 1; // API_VERSION в Api.js
+  const DEPOSIT = 'Залог'; // в форме — четвёртый тип записи; на сервере это вкладка «Залоги», а не операция
+  // [тип, подпись, значок]; типы операций — как TYPE в Sheets.js
+  const KINDS = [['Расход', 'Расход', '💸'], ['Перевод', 'Пополнение', '🔄'], ['Снятие', 'Снятие', '🏧'], [DEPOSIT, 'Залог', '🔒']];
+  const NUMS = ['amount', 'charged', 'rub', 'usd', 'fee', 'thb', 'atm', 'markup', 'op'];
+  // d — ответ load; f — поля формы (ключи как data в formData_); edit — ID исправляемой записи
+  const S = { tab: 'add', d: null, kind: 'Расход', f: {}, edit: 0, newCat: false, month: '', stats: null, busy: false };
+  const $app = document.getElementById('app');
+
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  // «1 234,5» → 1234.5; пусто → 0; не число → NaN
+  const num = v => Number(String(v == null ? '' : v).replace(/\s/g, '').replace(',', '.'));
+  const money = (v, cur) => fmt_(v) + ' ' + cur;
+  const rank = c => (CURRENCIES.indexOf(c) + 1) || 99;
+  const sums = m => Object.keys(m).sort((a, b) => rank(a) - rank(b)).map(c => money(m[c], c));
+  const emoji = name => { const c = S.d.cats.find(x => x.name === name); return c && c.emoji ? c.emoji + ' ' : ''; };
+  const day = iso => (!/^\d{4}-\d\d-\d\d$/.test(iso || '') ? iso || '' : iso.slice(0, 4) === S.d.today.slice(0, 4) ? dmy_(iso).slice(0, 5) : dmy_(iso));
+  const loadScript = src => new Promise((ok, fail) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = ok;
+    s.onerror = () => fail(new Error('Нет ' + src));
+    document.head.append(s);
+  });
+
+  /* ---------- сервер ---------- */
+
+  async function api(action, data) {
+    const req = Object.assign({ action, v: V }, data);
+    if (!API) return window.MockApi(req);
+    // тело — строка: браузер шлёт её как text/plain без предварительного запроса, на который Apps Script не отвечает
+    const body = JSON.stringify(Object.assign(req, { initData: tg ? tg.initData : '' }));
+    const read = action === 'load' || action === 'stats';
+    for (let i = 0; ; i++) {
+      let j;
+      try {
+        j = await (await fetch(API, { method: 'POST', body })).json();
+      } catch (e) {
+        // нет сети или Google отдал страницу ошибки вместо JSON. Чтение повторяем, запись нет: она могла пройти, вышел бы дубль
+        if (read && i < 2) { await new Promise(ok => setTimeout(ok, 1000 * 2 ** i)); continue; }
+        throw new Error(read ? 'Сервер Google не ответил' : 'Сервер Google не ответил. Проверь «Историю», прежде чем повторять');
+      }
+      if (!j.ok) throw new Error(j.error);
+      return j.result;
+    }
+  }
+
+  function setData(d) { S.d = d; S.stats = null; } // после записи статистика устарела
+
+  let toastTimer;
+  function toast(msg, err) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.className = err ? 'err' : '';
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (t.hidden = true), err ? 6000 : 2500);
+  }
+
+  const ask = text => new Promise(ok => (tg && tg.isVersionAtLeast('6.2') ? tg.showConfirm(text, ok) : ok(confirm(text))));
+
+  // Запрос с записью: кнопки гаснут до ответа, ошибка видна внизу. fn возвращает текст подсказки
+  async function run(fn) {
+    if (S.busy) return;
+    S.busy = true;
+    render();
+    try {
+      const msg = await fn();
+      if (msg) toast(msg);
+    } catch (e) {
+      toast(e.message || String(e), true);
+    }
+    S.busy = false;
+    render();
+  }
+
+  /* ---------- форма ---------- */
+
+  function blank() { S.f = { date: S.d.today, cur: CURRENCIES[0], comment: '' }; S.edit = 0; S.newCat = false; }
+
+  // Обязательное заполнено, необязательные суммы пустые или числа. Окончательно форму проверяет сервер
+  function complete() {
+    const f = S.f, pos = k => num(f[k]) > 0, opt = (...ks) => ks.every(k => num(f[k]) >= 0);
+    if (!f.date) return false;
+    if (S.kind === 'Расход') return pos('amount') && opt('charged') && SOURCES.includes(f.source) && S.d.cats.some(c => c.name === f.cat);
+    if (S.kind === 'Перевод') return pos('rub') && pos('usd') && opt('fee');
+    if (S.kind === 'Снятие') return pos('thb') && pos('usd') && opt('atm', 'markup', 'op');
+    return pos('amount') && !!String(f.name || '').trim();
+  }
+
+  function payload() {
+    const d = {};
+    Object.keys(S.f).forEach(k => { d[k] = NUMS.includes(k) && S.f[k] !== '' ? num(S.f[k]) : S.f[k]; });
+    return d;
+  }
+
+  // Подсказка под формой: курс, комиссии, потери — по мере ввода
+  function calcText() {
+    const f = S.f, n = k => num(f[k]) || 0;
+    if (S.kind === 'Расход') {
+      const card = convCur_(f), r = card && n('amount') && n('charged') ? pairRate_(n('amount'), f.cur, n('charged'), card) : null;
+      return r ? 'Курс ' + fmt_(r.rate) + ' ' + r.label : '';
+    }
+    if (S.kind === 'Перевод') {
+      const c = calcTransfer_([n('rub'), n('usd')], { fee: n('fee') }), m = (f.date || S.d.today).slice(0, 7);
+      return [c ? 'Курс ' + fmt_(c.rate) + ' RUB/USD' : '',
+        S.edit ? '' : 'За ' + monthTitle_(m).toLowerCase() + ' уже переведено ' + money(S.d.transferred[m] || 0, 'RUB')].filter(Boolean).join('<br>');
+    }
+    if (S.kind === 'Снятие') {
+      const c = calcWithdrawal_({ thb: n('thb'), usd: n('usd'), atm: n('atm'), markup: n('markup'), op: n('op') });
+      if (!c) return '';
+      const fees = [['access fee', c.atm, 'THB'], ['наценка курса', c.markupFee, 'USD'], ['банк', c.bank, 'USD']]
+        .filter(x => x[1] > 0).map(x => x[0] + ' ' + money(x[1], x[2]));
+      const clean = cleanRate_(c.thb, c.usd, c.atm, c.markupFee + c.bank), loss = c.usd - c.thb / clean;
+      return ['Эффективный курс ' + fmt_(c.rate) + ' THB/USD', fees.length ? 'Комиссии: ' + fees.join(' · ') : '',
+        loss > 0.005 ? 'Без комиссий и наценки ' + fmt_(clean) + ' — потери ' + money(loss, 'USD') + ' (' + fmt_(loss / c.usd * 100) + '%)' : '',
+      ].filter(Boolean).join('<br>');
+    }
+    return '';
+  }
+
+  const chip = (act, v, label, on, k) => `<button class="chip${on ? ' on' : ''}" data-act="${act}" data-v="${esc(v)}"${k ? ` data-k="${k}"` : ''}>${label}</button>`;
+  const shown = v => (v === 0 || v == null ? '' : String(v)); // 0 в необязательном поле — пустое поле
+  const field = (k, label, ph) => `<div><label>${label}</label><input data-k="${k}" inputmode="decimal" autocomplete="off" value="${esc(shown(S.f[k]))}" placeholder="${ph || ''}"></div>`;
+  const text = (k, label, ph) => `<label>${label}</label><input data-k="${k}" autocomplete="off" value="${esc(S.f[k])}" placeholder="${ph || ''}">`;
+  const curs = () => '<div class="chips">' + CURRENCIES.map(c => chip('set', c, c, S.f.cur === c, 'cur')).join('') + '</div>';
+
+  function dateRow(label) {
+    const t = S.d.today, y = shiftIso_(t, -1);
+    return `<label>${label}</label><div class="row">${chip('set', t, 'Сегодня', S.f.date === t, 'date')}${chip('set', y, 'Вчера', S.f.date === y, 'date')}` +
+      `<input type="date" data-k="date" value="${esc(S.f.date)}"></div>`;
+  }
+
+  function formHtml() {
+    const f = S.f, k = S.kind, d = S.d;
+    let h = S.edit
+      ? `<div class="row month"><h2 class="grow">Исправить #${S.edit}</h2><button class="btn small ghost" data-act="closeEdit">Закрыть</button></div>`
+      : '<div class="kinds">' + KINDS.map(([v, label, icon]) => `<button class="${v === k ? 'on' : ''}" data-act="kind" data-v="${v}"><span>${icon}</span>${label}</button>`).join('') + '</div>';
+
+    if (k === 'Расход') {
+      if (!S.edit && d.regular.length) {
+        h += '<div class="card"><h3>Платежи месяца</h3><div class="chips scroll">' + d.regular.map(p =>
+          chip('reg', p.id, esc(emoji(p.cat) + p.name) + (p.plan ? ' <b>' + esc(money(p.plan, p.cur)) + '</b>' : ''), f.comment === p.name)).join('') + '</div></div>';
+      }
+      const card = convCur_(f);
+      h += '<div class="card">' + dateRow('Дата') + field('amount', 'Сумма') + '<div style="margin-top:8px">' + curs() + '</div>' +
+        '<label>Чем платил</label><div class="chips">' + SOURCES.map(s => chip('set', s, (s === 'Наличные' ? '💵 ' : '💳 ') + s, f.source === s, 'source')).join('') + '</div>' +
+        (card ? field('charged', 'Списано с карты, ' + card, 'если знаешь') : '') +
+        '<label>Категория</label><div class="chips">' + d.cats.map(c => chip('set', c.name, esc(emoji(c.name) + c.name), f.cat === c.name, 'cat')).join('') +
+        chip('newCat', '', '＋ Новая', S.newCat) + '</div>' +
+        (S.newCat ? '<div class="row" style="margin-top:8px"><input id="newcat" autocomplete="off" placeholder="Название категории"><button class="btn small" data-act="addCat">Добавить</button></div>' : '') +
+        text('comment', 'Комментарий', 'необязательно') + '</div>';
+    }
+    if (k === 'Перевод') {
+      h += '<div class="card">' + dateRow('Дата') + '<div class="grid2">' + field('rub', 'Перевёл, RUB') + field('usd', 'Пришло, USD') + '</div>' +
+        field('fee', 'Комиссия, RUB', '0') + text('comment', 'Комментарий', 'необязательно') + '</div>';
+    }
+    if (k === 'Снятие') {
+      h += '<div class="card">' + dateRow('Дата') + '<div class="grid2">' + field('thb', 'Выдано, THB') + field('atm', 'Access fee, THB', '0') +
+        field('markup', 'Mark-up, %', 'нет') + field('op', 'Total amount, USD', 'нет') + '</div>' +
+        '<div class="hint" style="margin-top:6px">Mark-up и total amount — с чека, если банкомат сам перевёл в USD</div>' +
+        field('usd', 'Списано с карты всего, USD') + text('comment', 'Комментарий', 'необязательно') + '</div>';
+    }
+    if (k === DEPOSIT) {
+      const held = d.deposits.filter(x => x.status === 'Внесён');
+      if (held.length) {
+        h += '<div class="card"><h3>Внесённые залоги</h3>' + held.map(x => `<div class="item"><div class="grow">${esc(x.name)}` +
+          `<div class="hint">${esc(money(x.amount, x.cur) + (x.date ? ' · с ' + day(x.date) : ''))}</div></div>` +
+          `<button class="btn small ghost" data-act="returned" data-v="${x.id}">Вернули</button></div>`).join('') + '</div>';
+      }
+      h += '<div class="card"><h3>Новый залог</h3>' + text('name', 'За что', 'аренда квартиры') + field('amount', 'Сумма') +
+        '<div style="margin-top:8px">' + curs() + '</div>' + dateRow('Когда внёс') + '</div>';
+    }
+    h += `<div id="calc" class="calc hint">${calcText()}</div>`;
+    h += `<button id="save" class="btn" data-act="save"${S.busy || !complete() ? ' disabled' : ''}>Сохранить</button>`;
+    if (S.edit) h += '<button class="btn danger" data-act="cancelOp">Отменить запись</button>';
+    return h;
+  }
+
+  // Ввод в поле не перерисовывает форму (иначе слетит курсор) — только подсказку и кнопку
+  function refresh() {
+    const calc = document.getElementById('calc'), save = document.getElementById('save');
+    if (calc) calc.innerHTML = calcText();
+    if (save) save.disabled = S.busy || !complete();
+  }
+
+  async function save() {
+    if (S.kind === DEPOSIT) {
+      const name = S.f.name.trim();
+      setData(await api('addDeposit', { data: payload() }));
+      blank();
+      return 'Залог «' + name + '» записан';
+    }
+    const was = S.edit, r = await api('saveOp', { type: S.kind, id: was || undefined, data: payload() });
+    setData(r);
+    blank();
+    if (was) S.tab = 'hist';
+    scrollTo(0, 0);
+    return (was ? 'Исправлено #' : 'Записано #') + r.id;
+  }
+
+  /* ---------- история ---------- */
+
+  function histHtml() {
+    const list = S.d.recent;
+    if (!list.length) return '<div class="card hint">Записей пока нет</div>';
+    return '<div class="card">' + list.map(o => {
+      const kind = KINDS.find(x => x[0] === o.type && x[0] !== DEPOSIT), exp = o.type === 'Расход';
+      const can = !!(o.data && kind); // исправлять можно активную запись известного типа
+      const title = exp ? emoji(o.cat) + o.cat : kind ? kind[2] + ' ' + kind[1] : o.type;
+      const second = exp ? (o.charged ? money(o.charged, cardCur_(o.source) || '') : '') : '→ ' + money(o.got, o.gotCur);
+      const sub = ['#' + o.id, day(o.date), exp ? o.source : 'курс ' + fmt_(o.rate), o.comment, o.data ? '' : 'отменена'].filter(Boolean).join(' · ');
+      return `<div class="item${can ? ' tap' : ''}${o.data ? '' : ' off'}"${can ? ` data-act="open" data-v="${o.id}"` : ''}>` +
+        `<div class="grow"><div class="t">${esc(title)}</div><div class="hint">${esc(sub)}</div></div>` +
+        `<div class="sum">${esc(money(o.amount, o.cur))}${second ? `<div class="hint">${esc(second)}</div>` : ''}</div>` +
+        (o.data ? '' : `<button class="btn small danger" data-act="del" data-v="${o.id}">Удалить</button>`) + '</div>';
+    }).join('') + '</div>';
+  }
+
+  /* ---------- статистика ---------- */
+
+  async function loadStats() {
+    const m = S.month;
+    if (S.stats && S.stats.month === m) return;
+    try {
+      const s = await api('stats', { month: m });
+      if (S.month === m) { S.stats = s; if (S.tab === 'stats') render(); }
+    } catch (e) {
+      toast(e.message || String(e), true);
+    }
+  }
+
+  function statsHtml() {
+    const m = S.month, s = S.stats && S.stats.month === m ? S.stats : null;
+    let h = `<div class="row month"><button data-act="month" data-v="${shiftMonth_(m, -1)}" aria-label="Предыдущий месяц">◀</button>` +
+      `<h2 class="grow">${monthTitle_(m)}</h2><button data-act="month" data-v="${shiftMonth_(m, 1)}" aria-label="Следующий месяц"` +
+      `${m < S.d.today.slice(0, 7) ? '' : ' disabled'}>▶</button></div>`;
+    if (!s) return h + '<div class="card hint">Загружаю…</div>';
+    const line = (a, b) => `<div class="item"><div class="grow">${a}</div><div class="sum">${b}</div></div>`;
+    const many = mp => sums(mp).map(esc).join('<br>');
+    h += '<div class="card"><h3>Расходы</h3>' + (s.cats.length
+      ? s.cats.map(c => line(esc(emoji(c.cat) + c.cat), many(c.sums))).join('') + line('<b>Итого</b>', '<b>' + many(s.total) + '</b>')
+      : '<div class="hint">Расходов нет</div>') + '</div>';
+    const moves = [], t = s.transfers, w = s.withdrawals;
+    if (Object.keys(s.back).length) moves.push(line('↩️ Вернулись залоги', many(s.back)));
+    if (t) moves.push(line(`🔄 Пополнения (${t.count})<div class="hint">курс ${fmt_(t.rub / t.usd)} RUB/USD</div>`, money(t.rub, 'RUB') + `<div class="hint">→ ${money(t.usd, 'USD')}</div>`));
+    if (w) {
+      const fees = [['access fee', w.atm, 'THB'], ['наценка курса', w.markup, 'USD'], ['банк', w.bank, 'USD']].filter(x => x[1]).map(x => x[0] + ' ' + money(x[1], x[2]));
+      moves.push(line(`🏧 Снятия (${w.count})<div class="hint">курс ${fmt_(w.thb / w.usd)} THB/USD${fees.length ? '<br>' + fees.join(' · ') : ''}</div>`,
+        money(w.usd, 'USD') + `<div class="hint">→ ${money(w.thb, 'THB')}</div>`));
+    }
+    if (moves.length) h += '<div class="card"><h3>Обмен и возвраты</h3>' + moves.join('') + '</div>';
+    return h;
+  }
+
+  /* ---------- действия и запуск ---------- */
+
+  const ACT = {
+    tab: t => { S.tab = t; render(); scrollTo(0, 0); if (t === 'stats') loadStats(); },
+    kind: v => { S.kind = v; S.f = { date: S.f.date, cur: S.f.cur, comment: '' }; S.newCat = false; render(); },
+    // сменили валюту или карту — прежнее «Списано с карты» было в другой валюте
+    set: (v, k) => { if ((k === 'cur' || k === 'source') && S.f[k] !== v) S.f.charged = ''; S.f[k] = v; render(); },
+    reg: id => {
+      const p = S.d.regular.find(x => x.id === Number(id));
+      Object.assign(S.f, { cat: p.cat, cur: p.cur, comment: p.name, amount: p.plan || '', charged: '' });
+      render();
+    },
+    newCat: () => { S.newCat = !S.newCat; render(); if (S.newCat) document.getElementById('newcat').focus(); },
+    addCat: () => {
+      const name = document.getElementById('newcat').value; // до run: он перерисует форму, и поле опустеет
+      run(async () => {
+        const r = await api('addCategory', { name });
+        setData(r);
+        S.newCat = false;
+        S.f.cat = r.name;
+        return 'Категория «' + r.name + '» добавлена';
+      });
+    },
+    save: () => run(save),
+    open: id => {
+      const o = S.d.recent.find(x => x.id === Number(id));
+      Object.assign(S, { tab: 'add', kind: o.type, f: Object.assign({}, o.data), edit: o.id, newCat: false });
+      render();
+      scrollTo(0, 0);
+    },
+    closeEdit: () => { blank(); S.tab = 'hist'; render(); },
+    cancelOp: () => ask('Отменить запись #' + S.edit + '? Её комиссии тоже отменятся.').then(yes => yes && run(async () => {
+      const id = S.edit;
+      setData(await api('cancelOp', { id }));
+      blank();
+      S.tab = 'hist';
+      return 'Запись #' + id + ' отменена';
+    })),
+    del: id => ask('Удалить запись #' + id + ' из таблицы совсем?').then(yes => yes && run(async () => {
+      setData(await api('deleteOp', { id: Number(id) }));
+      return 'Запись #' + id + ' удалена';
+    })),
+    returned: id => {
+      const x = S.d.deposits.find(y => y.id === Number(id));
+      ask('Залог «' + x.name + '» вернули?').then(yes => yes && run(async () => {
+        setData(await api('returnDeposit', { id: x.id }));
+        return 'Залог «' + x.name + '» возвращён';
+      }));
+    },
+    month: m => { S.month = m; render(); loadStats(); },
+    reload: () => location.reload(),
+  };
+
+  function render() {
+    document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === S.tab));
+    $app.innerHTML = S.tab === 'add' ? formHtml() : S.tab === 'hist' ? histHtml() : statsHtml();
+    if (S.busy) $app.querySelectorAll('button').forEach(b => (b.disabled = true));
+  }
+
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-act]');
+    if (!b || b.disabled || (S.busy && b.dataset.act !== 'tab')) return;
+    ACT[b.dataset.act](b.dataset.v, b.dataset.k);
+  });
+  document.addEventListener('input', e => {
+    const k = e.target.dataset.k;
+    if (!k || e.target.type === 'date') return;
+    S.f[k] = e.target.value;
+    refresh();
+  });
+  document.addEventListener('change', e => {
+    if (e.target.type === 'date') { S.f.date = e.target.value; render(); }
+  });
+
+  async function start() {
+    if (tg) {
+      tg.ready();
+      tg.expand();
+      if (tg.isVersionAtLeast('6.1')) { tg.setHeaderColor('secondary_bg_color'); tg.setBackgroundColor('secondary_bg_color'); }
+      // календарь и поля ввода — в теме Telegram, даже если у телефона другая
+      const scheme = () => (document.documentElement.style.colorScheme = tg.colorScheme);
+      scheme();
+      tg.onEvent('themeChanged', scheme);
+    }
+    if (!API) await loadScript('mock.js');
+    setData(await api('load'));
+    S.month = S.d.today.slice(0, 7);
+    blank();
+    document.querySelector('nav').hidden = false;
+    render();
+  }
+
+  start().catch(e => ($app.innerHTML = `<div class="card">Не загрузилось: ${esc(e.message || e)}<br><br><button class="btn" data-act="reload">Повторить</button></div>`));
+})();

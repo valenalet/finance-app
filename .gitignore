@@ -5,3 +5,4 @@ goal.md
 legacy/
 .DS_Store
 MINIAPP_PLAN.md
+node_modules/

@@ -41,6 +41,8 @@ npx @google/clasp push -f
 npx @google/clasp update-deployment <ID публикации> -d "что поменялось"
 ```
 
+- Страница приложения — `app/`. Посмотреть без Telegram: `python3 -m http.server` в корне репозитория и открыть `http://localhost:8000/app/`. Это тестовый режим: настоящий код сервера на подделках таблицы, данные примерные (`?empty` — пустая таблица).
+- Проверка страницы в Chrome без окна: один раз `npm i`, затем `node tests/page.e2e.mjs`.
 - `update-deployment` сохраняет адрес публикации. `create-deployment` даст новый адрес, после него придётся снова нажать «Настроить».
 - Откат: `npx @google/clasp versions`, затем `update-deployment <ID публикации> -V <номер версии>`.
 - Ошибки видны в редакторе скрипта, раздел «Выполнения».

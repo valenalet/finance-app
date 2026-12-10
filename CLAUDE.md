@@ -16,6 +16,14 @@
 | `Api.js` | API приложения и общая запись операций | `apiPost_` (JSON-ответ), `checkInit_` (подпись initData), `apiRun_` (версия `API_VERSION`, лок, действие из `API`), `apiLoad_`, `opView_`, `statsData_`, проверка формы `formData_`/`depositData_`; запись: `storeOp_` (новая или правка), `markCancelled_`, `eraseOp_`, `ensureCategory_`, `returnDepositRow_`, `syncFees_`, `expenseFields_`, `exchangeFields_`, `dataFromOp_`, `regularList_`, `FEE` |
 | `Bot.js` | сценарии чат-бота (только показ и диалог) | см. ниже |
 
+Страница приложения — `app/` (GitHub Pages раздаёт корень репозитория, поэтому она грузит `../apps-script/Logic.js`, второй копии нет):
+
+| Файл | Что внутри |
+|---|---|
+| `app/index.html` | разметка и стили; цвета из темы Telegram (`--tg-theme-*`) с запасными для браузера |
+| `app/app.js` | состояние `S`, `api` (POST текстом, чтение повторяется, запись нет), экраны `formHtml`/`histHtml`/`statsHtml`, подсказки `calcText` (курс, комиссии — функциями Logic.js), действия `ACT`; ввод в поле не перерисовывает форму (`refresh`) |
+| `app/mock.js` | тестовый режим без `?api=`: `apiRun_` настоящих `apps-script/*.js` (список `FILES`) на `tests/fakes.js`, примерные записи (`?empty` — без них) |
+
 Суффикс `_` = приватная функция Apps Script (не видна в меню «Выполнить»).
 
 ## Bot.js — как устроено
@@ -42,7 +50,7 @@
 ## Инварианты — не ломать
 
 - Webhook Telegram (`telegramPost_`) ничего не возвращает (ContentService даёт 302, Telegram ждёт 2xx). API отвечает `ContentService` JSON `{ok, result|error}` — браузер проходит 302 сам.
-- API: подпись `checkInit_` и `ALLOWED_USER_ID` до любого действия; всё, что пришло со страницы, проверяет `formData_`/`depositData_` — странице не верим. Поменял формат запроса или ответа — увеличь `API_VERSION` и номер в странице.
+- API: подпись `checkInit_` и `ALLOWED_USER_ID` до любого действия; всё, что пришло со страницы, проверяет `formData_`/`depositData_` — странице не верим. Поменял формат запроса или ответа — увеличь `API_VERSION` и `V` в `app/app.js`.
 - Отмена = `status: отменена`, исправление переписывает ту же строку с тем же `id`. Физически строки стирает только `deleteOp_` (кнопка `del:<id>` под отменённой записью) — операцию и все её комиссии.
 - Новая колонка — добавить заголовок в `SHEETS.*.header` и ключ в `*_KEYS` на тот же индекс; в таблице она появится сама. Переименование заголовка в коде = новая пустая колонка (старые данные останутся под старым заголовком).
 - Тексты `FEE.*` — ключи поиска комиссий в уже записанных строках; меняешь текст → старые комиссии перестанут находиться.
@@ -61,13 +69,16 @@
 
 ```sh
 node tests/logic.test.mjs && node tests/bot.smoke.mjs && node tests/api.test.mjs   # парсер, сценарии чат-бота, API приложения
+node tests/page.e2e.mjs   # страница в Chrome без окна (один раз npm i — playwright-core); SHOTS=<папка> — снимки экранов
 npx @google/clasp push -f
 set -a; . ./.env; set +a   # DEPLOYMENT_ID — номер публикации
 npx @google/clasp update-deployment "$DEPLOYMENT_ID" -d "что поменялось"
 ```
 
 - `create-deployment` не использовать — сменится адрес webhook (тогда «Настроить» с новым адресом и новый `DEPLOYMENT_ID` в `.env`).
-- Новый `.js` файл добавь в список загрузки в `tests/bot.smoke.mjs` (`['Logic', 'Main', 'Telegram', 'Sheets', 'Bot', 'Api']`); `api.test.mjs` берёт все файлы папки сам. На верхнем уровне файлы ссылаются только на свои константы и функции — порядок загрузки не важен.
+- Страница без Telegram: `python3 -m http.server` в корне, `http://localhost:8000/app/` — тестовый режим.
+- Поменял `app/` или `Logic.js` — увеличь `?v=` у скриптов в `app/index.html`, иначе Telegram покажет старое из кэша.
+- Новый `.js` файл добавь в список загрузки в `tests/bot.smoke.mjs` (`['Logic', 'Main', 'Telegram', 'Sheets', 'Bot', 'Api']`) и в `FILES` в `app/mock.js`; `api.test.mjs` берёт все файлы папки сам. На верхнем уровне файлы ссылаются только на свои константы и функции — порядок загрузки не важен.
 - `tests/fakes.js` — подделки Google для `api.test.mjs` и тестового режима страницы: каждый запрос — новый `Fakes.load` (кэши файлов пустые, как в Apps Script).
 - В smoke-тесте ожидаемый `Error: boom` в выводе — это проверка обработки ошибок, не падение.
 - Стенд сбрасывает кэши уровня файла перед каждым запросом (`freshRun` в `tests/bot.smoke.mjs`), как в Apps Script. Новый кэш — добавь туда.

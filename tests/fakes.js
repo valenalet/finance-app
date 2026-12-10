@@ -113,7 +113,7 @@
   // sources — тексты файлов apps-script/*.js в любом порядке (на верхнем уровне они ссылаются только на функции)
   function load(sources, globals) {
     const names = Object.keys(globals);
-    return new Function(...names, sources.join('\n;\n') + '\nreturn { doPost, apiRun_, setupSheets_ };')(...names.map(n => globals[n]));
+    return new Function(...names, sources.join('\n;\n') + '\nreturn { doPost, apiRun_, setupSheets_, API_VERSION };')(...names.map(n => globals[n]));
   }
 
   const Fakes = { create, load };
