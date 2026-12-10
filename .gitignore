@@ -1,0 +1,7 @@
+.env
+private_service_account.json
+.clasp.json
+goal.md
+legacy/
+.DS_Store
+MINIAPP_PLAN.md
