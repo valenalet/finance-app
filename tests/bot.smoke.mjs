@@ -96,7 +96,7 @@ const ctx = vm.createContext({
   } },
   HtmlService: { createHtmlOutput: s => s },
 });
-for (const f of ['Logic', 'Main', 'Telegram', 'Sheets', 'Bot']) vm.runInContext(fs.readFileSync(new URL(`../apps-script/${f}.js`, import.meta.url), 'utf8'), ctx, { filename: f });
+for (const f of ['Logic', 'Main', 'Telegram', 'Sheets', 'Bot', 'Api']) vm.runInContext(fs.readFileSync(new URL(`../apps-script/${f}.js`, import.meta.url), 'utf8'), ctx, { filename: f });
 
 ctx.setupSheets_();
 const secret = crypto.createHash('sha256').update('T').digest('hex').slice(0, 32);
@@ -486,6 +486,8 @@ const hook = sent.find(m => m.method === 'setWebhook');
 assert.equal(hook.url, 'https://example.test/exec?s=' + crypto.createHash('sha256').update('NEW').digest('hex').slice(0, 32));
 assert.deepEqual(hook.allowed_updates, ['message', 'callback_query']);
 assert.deepEqual(sent.find(m => m.method === 'setMyCommands').commands.map(c => c.command), ['start', 'undo', 'help']);
+const menu = sent.find(m => m.method === 'setChatMenuButton');
+assert.deepEqual([menu.chat_id, menu.menu_button.type, menu.menu_button.web_app.url], [1, 'web_app', 'https://valenalet.github.io/finance-app/app/?api=https%3A%2F%2Fexample.test%2Fexec'], 'кнопка приложения — в чате владельца, адрес API в ?api=');
 assert.deepEqual([props.TELEGRAM_TOKEN, props.ALLOWED_USER_ID, props.WEBAPP_URL], ['NEW', '1', 'https://example.test/exec']);
 assert.match(alerts.pop(), /бот подключён/);
 props.TELEGRAM_TOKEN = 'T';

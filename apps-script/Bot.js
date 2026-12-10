@@ -3,10 +3,6 @@
 
 // Ключи — значения TYPE (Sheets.js): по ним KEYWORD[type] находит слово-метку строки
 const KEYWORD = { 'Перевод': /^(перевод|пополн)\S*\s*/i, 'Снятие': /^(снял|снятие|снять|банкомат|atm|атм)\S*\s*/i };
-// Комментарии строк-комиссий: по ним комиссия находится при исправлении операции
-const FEE = { transfer: 'Комиссия за перевод', atm: 'Access fee банкомата', markup: 'Наценка курса банкомата', bank: 'Комиссия банка' };
-// Значения колонки «Способ оплаты» (кнопки шага «Чем платил?»); старое значение «карта» показывается как «💳 Карта»
-const SOURCES = ['Карта USD', 'Карта RUB', 'Карта THB', 'Наличные'];
 function sourceLabel_(s) { return (norm_(s) === 'наличные' ? '💵 ' : '💳 ') + cap_(s); }
 function sourceText_(s) { return s ? ' · ' + sourceLabel_(s) : ''; }
 
@@ -335,27 +331,14 @@ function fieldKeyboard_(flow, prefix, data) {
 }
 
 function addCategory_(name, flowState) {
-  name = name.trim();
-  name = name.charAt(0).toUpperCase() + name.slice(1);
-  if (!name || name.length > 40 || name.startsWith('/')) return card_(flowState && flowState.msgId, 'Название до 40 символов, без «/». Попробуй ещё раз.');
-  const existing = categories_().find(c => norm_(c) === norm_(name));
-  if (!existing) addCategoryRow_(name);
-  const cat = existing || name;
+  const cat = ensureCategory_(name);
+  if (!cat) return card_(flowState && flowState.msgId, 'Название до 40 символов, без «/». Попробуй ещё раз.');
   if (!flowState) { setState_({}); return send_('Категория «' + cat + '» добавлена.'); }
   flowState.data.cat = cat;
   nextStep_(flowState);
 }
 
 // ---------- Сохранение ----------
-
-function calcFromData_(type, d) {
-  return type === TYPE.transfer ? calcTransfer_([d.rub, d.usd], { fee: d.fee || 0 }) : calcWithdrawal_(d);
-}
-
-function transferredInMonth_(month) {
-  return readOps_().filter(o => o.type === TYPE.transfer && o.status === ACTIVE && o.date.slice(0, 7) === month)
-    .reduce((s, o) => s + Number(o.amount), 0);
-}
 
 // Курс снятия без комиссий и наценки — по строкам-комиссиям этого снятия
 function withdrawCleanRate_(op, ops) {
@@ -364,46 +347,13 @@ function withdrawCleanRate_(op, ops) {
   return cleanRate_(Number(op.got), Number(op.amount), sum('THB'), sum('USD'));
 }
 
-function exchangeFields_(type, c) {
-  return type === TYPE.transfer
-    ? { amount: c.rub, cur: 'RUB', got: c.usd, gotCur: 'USD', rate: c.rate, pair: 'RUB/USD' }
-    : { amount: c.usd, cur: 'USD', got: c.thb, gotCur: 'THB', rate: c.rate, pair: 'THB/USD' };
-}
-
-// Комиссии — отдельные строки-расходы, связанные с операцией через колонку «Комиссия к операции». При исправлении обновляются на месте.
-function syncFees_(op, c) {
-  const specs = op.type === TYPE.transfer
-    ? [[c.fee, 'RUB', FEE.transfer]]
-    : [[c.atm, 'THB', FEE.atm], [c.markupFee, 'USD', FEE.markup], [c.bank, 'USD', FEE.bank]];
-  const children = readOps_().filter(o => o.parent === op.id && o.status === ACTIVE);
-  specs.forEach(([amount, cur, comment]) => {
-    const old = children.find(o => o.comment === comment);
-    if (old && amount > 0) { Object.assign(old, { amount, date: op.date }); writeOp_(old); }
-    else if (old) { old.status = CANCELLED; writeOp_(old); }
-    else if (amount > 0) addOp_({ date: op.date, type: TYPE.expense, cat: FEE_CATEGORY, amount, cur, comment, parent: op.id });
-  });
-}
-
-// Поля расхода для таблицы. «Списано с карты» и «Курс» — только при оплате картой в другой валюте и известном списании.
-function expenseFields_(d) {
-  const c = convCur_(d), charged = c && Number(d.charged) > 0 ? Number(d.charged) : '';
-  const r = charged ? pairRate_(Number(d.amount), d.cur, charged, c) : { rate: '', label: '' };
-  return { date: d.date, cat: d.cat, amount: d.amount, cur: d.cur, comment: d.comment, source: d.source, charged, rate: r.rate, pair: r.label };
-}
-
 function saveFlow_(st) {
   const d = st.data;
   if (st.flow === FLOW_DEPOSIT) {
     const x = addDeposit_({ name: d.name, amount: d.amount, cur: d.cur, date: d.date });
     return showDeposits_(st.msgId, '✅ Записано в таблицу «Залоги»: ' + x.name + ' — ' + fmt_(x.amount) + ' ' + x.cur + ' · ' + dmy_(x.date) + '\n\n');
   }
-  if (st.flow === TYPE.expense) {
-    return showOp_(addOp_(Object.assign({ type: TYPE.expense }, expenseFields_(d))), st.msgId);
-  }
-  const c = calcFromData_(st.flow, d);
-  const op = addOp_(Object.assign({ date: d.date, type: st.flow, comment: d.comment }, exchangeFields_(st.flow, c)));
-  syncFees_(op, c);
-  showOp_(op, st.msgId);
+  showOp_(storeOp_(st.flow, d), st.msgId);
 }
 
 // ---------- Показ, отмена, исправление ----------
@@ -428,14 +378,12 @@ function showOp_(op, msgId) {
   return card_(msgId, text, kb);
 }
 
-function findOp_(id) { return readOps_().find(o => o.id === id); }
-
 function cancelOp_(id, msgId) {
   const ops = readOps_();
   const op = ops.find(o => o.id === id);
   if (!op) return send_('Операция #' + id + ' не найдена.');
   if (op.status === CANCELLED) return send_('#' + id + ' уже отменена.');
-  ops.filter(o => o.id === id || (o.parent === id && o.status === ACTIVE)).forEach(o => { o.status = CANCELLED; writeOp_(o); });
+  markCancelled_(id);
   showOp_(op, msgId);
 }
 
@@ -445,7 +393,7 @@ function deleteOp_(id, msgId) {
   const op = ops.find(o => o.id === id);
   if (!op) return send_('#' + id + ' уже удалена.');
   if (op.status !== CANCELLED) return send_('Удалить можно только отменённую операцию.');
-  deleteOpRows_(ops.filter(o => o.id === id || o.parent === id).map(o => o.row));
+  eraseOp_(id);
   card_(msgId, '🗑 Удалено из таблицы: #' + id + ' · ' + fmt_(op.amount) + ' ' + op.cur + ' · ' + dmy_(op.date));
 }
 
@@ -470,49 +418,13 @@ function editField_(id, key, msgId) {
   nextStep_({ mode: 'flow', flow: op.type, data, editId: id, msgId });
 }
 
-function dataFromOp_(op) {
-  const base = { date: op.date, comment: op.comment };
-  // source: '' у старых записей — шаг «Способ оплаты» пропускается, поменять можно через «Исправить»
-  if (op.type === TYPE.expense) return Object.assign(base, { amount: op.amount, cur: op.cur, cat: op.cat, source: op.source || '', charged: Number(op.charged) || 0 });
-  const children = readOps_().filter(o => o.parent === op.id && o.status === ACTIVE);
-  const fee = comment => children.filter(o => o.comment === comment).reduce((s, o) => s + Number(o.amount), 0);
-  if (op.type === TYPE.transfer) return Object.assign(base, { rub: op.amount, usd: op.got, fee: fee(FEE.transfer) });
-  const bank = fee(FEE.bank), markupFee = fee(FEE.markup), opUsd = round_(op.amount - bank, 2);
-  return Object.assign(base, {
-    thb: op.got, usd: op.amount, atm: fee(FEE.atm), op: bank ? opUsd : 0,
-    markup: markupFee ? round_(100 * markupFee / (opUsd - markupFee), 2) : 0, // восстанавливаем % из суммы наценки
-  });
-}
-
 function applyEdit_(st) {
-  const op = findOp_(st.editId);
-  if (!op || op.status === CANCELLED) return send_('Эту операцию уже нельзя исправить.');
-  const d = st.data;
-  if (op.type === TYPE.expense) {
-    Object.assign(op, expenseFields_(d));
-    writeOp_(op);
-  } else {
-    const c = calcFromData_(op.type, d);
-    Object.assign(op, exchangeFields_(op.type, c), { date: d.date, comment: d.comment });
-    writeOp_(op);
-    syncFees_(op, c);
-  }
+  const op = storeOp_(st.flow, st.data, st.editId);
+  if (!op) return send_('Эту операцию уже нельзя исправить.');
   showOp_(op, st.msgId);
 }
 
 // ---------- Постоянные платежи ----------
-
-// Платежи этого месяца по плановому дню. Неежемесячный платёж появляется, когда с прошлой оплаты прошёл его период
-// (никогда не оплачивался — сразу). Прошлая оплата — по «Операциям»: активный расход с названием платежа в комментарии
-// (так его пишет оплата из бота).
-function regularList_(month) {
-  const ops = readOps_().filter(o => o.type === TYPE.expense && o.status === ACTIVE && o.comment);
-  return readRegular_().filter(p => {
-    const last = ops.filter(o => norm_(o.comment) === norm_(p.name))
-      .reduce((m, o) => (o.date.slice(0, 7) <= month && o.date.slice(0, 7) > m ? o.date.slice(0, 7) : m), '');
-    return regularState_(p.period, last, month) !== 'later';
-  }).sort((a, b) => (Number(a.day) || 99) - (Number(b.day) || 99));
-}
 
 // Нумерованный список заготовок и кнопки-номера по 5 в ряд. Эмодзи категории — в начале строки (❓, если не задано):
 // после номера («1.», «7.» разной ширины) эмодзи не встают в столбик
@@ -556,56 +468,27 @@ function showDeposits_(msgId, prefix) {
 }
 
 function returnDeposit_(id, msgId) {
-  const x = readDeposits_().find(y => y.id === id);
+  const x = returnDepositRow_(id);
   if (!x) return send_('Залог не найден.');
-  if (x.status !== DEPOSIT.returned) { Object.assign(x, { status: DEPOSIT.returned, returnedAt: today_() }); writeDeposit_(x); }
   showDeposits_(msgId, '✅ ' + x.name + ' — возвращён\n\n');
 }
 
 // ---------- Статистика ----------
 
 function showStats_(month, msgId) {
-  const ops = readOps_().filter(o => o.status === ACTIVE);
-  const inMonth = ops.filter(o => o.date.slice(0, 7) === month);
-  // Залог — расход в месяце внесения (деньги ушли), отдельной строкой; возврат — только справка ниже, из расходов не вычитается
-  const deposits = readDeposits_();
-  const depPaid = deposits.filter(x => String(x.date).slice(0, 7) === month).map(x => ({ cat: '🔒 Залоги', amount: x.amount, cur: x.cur }));
-  const spent = inMonth.filter(o => o.type === TYPE.expense).concat(depPaid);
-  // Суммы по валютам без пересчёта: { 'Жильё': { THB: 14000 }, ... }
-  const group = key => spent.reduce((g, o) => {
-    const m = g[o[key]] = g[o[key]] || {};
-    m[o.cur] = (m[o.cur] || 0) + Number(o.amount);
-    return g;
-  }, {});
-  const byCat = group('cat');
-  const total = spent.reduce((m, o) => Object.assign(m, { [o.cur]: (m[o.cur] || 0) + Number(o.amount) }), {});
-  const order = list => k => (list.indexOf(k) + 1) || 999; // как во вкладке «Категории» / в кнопках валют; прочее — в конце
-  const by = f => (a, b) => f(a) - f(b);
-  const money = m => Object.keys(m).sort(by(order(['THB', 'USD', 'RUB']))).map(c => fmt_(m[c]) + ' ' + c).join(' + ');
-  const cats = Object.keys(byCat).sort(by(order(categories_())));
-
+  const s = statsData_(month);
+  const order = ['THB', 'USD', 'RUB'], rank = c => (order.indexOf(c) + 1) || 999; // как в кнопках валют; прочее — в конце
+  const money = m => Object.keys(m).sort((a, b) => rank(a) - rank(b)).map(c => fmt_(m[c]) + ' ' + c).join(' + ');
   let text = '📊 ' + monthTitle_(month) + ' — расходы\n\n';
-  if (!cats.length) text += 'Расходов нет.';
-  else {
-    text += cats.map(c => catLabel_(c) + ': ' + money(byCat[c])).join('\n') + '\n\nИтого: ' + money(total);
-  }
-  const tr = inMonth.filter(o => o.type === TYPE.transfer), wd = inMonth.filter(o => o.type === TYPE.withdraw);
-  const sum = (list, f) => list.reduce((s, o) => s + f(o), 0);
+  text += s.cats.length ? s.cats.map(c => catLabel_(c.cat) + ': ' + money(c.sums)).join('\n') + '\n\nИтого: ' + money(s.total) : 'Расходов нет.';
   const moves = []; // как деньги переходили между валютами и возвращались
-  const back = {};
-  deposits.filter(x => String(x.returnedAt).slice(0, 7) === month).forEach(x => { back[x.cur] = (back[x.cur] || 0) + Number(x.amount); });
-  if (Object.keys(back).length) moves.push('↩️ Вернулись залоги: ' + money(back));
-  if (tr.length) {
-    const rub = sum(tr, o => Number(o.amount)), usd = sum(tr, o => Number(o.got));
-    moves.push('🔄 Пополнения: ' + fmt_(rub) + ' RUB → ' + fmt_(usd) + ' USD, курс ' + fmt_(rub / usd));
-  }
-  if (wd.length) {
-    const thb = sum(wd, o => Number(o.got)), usd = sum(wd, o => Number(o.amount));
-    const wdIds = wd.map(o => o.id);
-    const fee = comment => sum(ops.filter(o => wdIds.indexOf(o.parent) >= 0 && o.comment === comment), o => Number(o.amount));
-    moves.push('🏧 Снятия (' + wd.length + '): ' + fmt_(usd) + ' USD → ' + fmt_(thb) + ' THB, курс ' + fmt_(thb / usd));
-    const parts = [[FEE.atm, 'access fee', 'THB'], [FEE.markup, 'наценка курса', 'USD'], [FEE.bank, 'банк', 'USD']]
-      .map(([c, label, cur]) => [label, fee(c), cur]).filter(x => x[1]).map(([label, v, cur]) => label + ' ' + fmt_(v) + ' ' + cur);
+  if (Object.keys(s.back).length) moves.push('↩️ Вернулись залоги: ' + money(s.back));
+  const t = s.transfers, w = s.withdrawals;
+  if (t) moves.push('🔄 Пополнения: ' + fmt_(t.rub) + ' RUB → ' + fmt_(t.usd) + ' USD, курс ' + fmt_(t.rub / t.usd));
+  if (w) {
+    moves.push('🏧 Снятия (' + w.count + '): ' + fmt_(w.usd) + ' USD → ' + fmt_(w.thb) + ' THB, курс ' + fmt_(w.thb / w.usd));
+    const parts = [['access fee', w.atm, 'THB'], ['наценка курса', w.markup, 'USD'], ['банк', w.bank, 'USD']]
+      .filter(x => x[1]).map(([label, v, cur]) => label + ' ' + fmt_(v) + ' ' + cur);
     if (parts.length) moves.push('   ' + parts.join(' · '));
   }
   if (moves.length) text += '\n\n' + moves.join('\n');

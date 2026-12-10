@@ -1,15 +1,23 @@
-// Точка входа: webhook Telegram и меню настройки в таблице.
+// Точка входа: webhook Telegram, API приложения (Api.js) и меню настройки в таблице.
 // Script Properties: TELEGRAM_TOKEN, ALLOWED_USER_ID, WEBAPP_URL, SPREADSHEET_ID (задаются через меню «🤖 Бот → Настроить»), STATE, LAST_OP_ID (служебные).
 
 const TZ = 'Asia/Bangkok';
+// Страница приложения (GitHub Pages); адрес API она получает в ?api= из кнопки меню, которую ставит «Настроить»
+const PAGE_URL = 'https://valenalet.github.io/finance-app/app/';
 const COMMANDS = [
   { command: 'start', description: 'Меню' },
   { command: 'undo', description: 'Отменить последнюю запись' },
   { command: 'help', description: 'Примеры сообщений' },
 ];
 
-// Ничего не возвращаем: ответ ContentService уходит редиректом 302, а пустой ответ — это 200, который ждёт Telegram.
+// Один адрес публикации на двоих: webhook Telegram всегда приходит с ?s=<секрет>, приложение — без него.
+// Telegram ничего не возвращаем: ответ ContentService уходит редиректом 302, а пустой ответ — это 200, который ждёт Telegram.
 function doPost(e) {
+  if (!e || !e.parameter || e.parameter.s === undefined) return apiPost_(e);
+  telegramPost_(e);
+}
+
+function telegramPost_(e) {
   try {
     if (!prop_('TELEGRAM_TOKEN') || !e || !e.postData || e.parameter.s !== webhookSecret_()) {
       console.warn('Отклонён запрос без верного секрета');
@@ -77,8 +85,13 @@ function setup() {
   setProp_('SPREADSHEET_ID', SpreadsheetApp.getActive().getId());
   setupSheets_();
   const hooked = tg_('setWebhook', { url: prop_('WEBAPP_URL') + '?s=' + webhookSecret_(), allowed_updates: ['message', 'callback_query'] });
-  if (hooked) tg_('setMyCommands', { commands: COMMANDS });
-  ui.alert(hooked ? 'Готово: ключи сохранены, вкладки на месте, бот подключён. Напиши ему /start.'
+  if (hooked) {
+    tg_('setMyCommands', { commands: COMMANDS });
+    // Кнопка приложения — только в чате владельца: чужим её не видно
+    tg_('setChatMenuButton', { chat_id: Number(prop_('ALLOWED_USER_ID')), menu_button: { type: 'web_app', text: 'Финансы',
+      web_app: { url: PAGE_URL + '?api=' + encodeURIComponent(prop_('WEBAPP_URL')) } } });
+  }
+  ui.alert(hooked ? 'Готово: ключи сохранены, вкладки на месте, бот подключён, кнопка «Финансы» в меню. Напиши ему /start.'
     : 'Ключи сохранены, но Telegram не принял токен. Проверь его и запусти «Настроить» ещё раз.');
 }
 

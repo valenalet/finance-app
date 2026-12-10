@@ -36,7 +36,7 @@
 ## Разработка
 
 ```sh
-node tests/logic.test.mjs && node tests/bot.smoke.mjs   # тесты на подделках таблицы и Telegram
+node tests/logic.test.mjs && node tests/bot.smoke.mjs && node tests/api.test.mjs   # тесты на подделках таблицы и Telegram
 npx @google/clasp push -f
 npx @google/clasp update-deployment <ID публикации> -d "что поменялось"
 ```
