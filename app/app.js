@@ -145,8 +145,8 @@
   const shown = v => (v === 0 || v == null ? '' : String(v)); // 0 в необязательном поле — пустое поле
   const field = (k, label, ph) => `<div><label>${label}</label><input data-k="${k}" inputmode="decimal" autocomplete="off" value="${esc(shown(S.f[k]))}" placeholder="${ph || ''}"></div>`;
   const text = (k, label, ph, max) => `<label>${label}</label><input data-k="${k}" autocomplete="off" value="${esc(S.f[k])}" placeholder="${ph || ''}"${max ? ` maxlength="${max}"` : ''}>`;
-  // кнопки списка — одни значки; режим «Изменить» выключается повторным нажатием или сам после «Сохранить»/«Удалить»
-  const tools = (key, add) => '<span class="tools">' + (S.fix === key ? '' : add) + chip('fix', key, '✎', S.fix === key, '', 'Изменить') + '</span>';
+  // кнопки списка — одни значки. Режим «Изменить» выключается повторным нажатием на ✎, нажатием на ＋ или сам после «Сохранить»/«Удалить»
+  const tools = (key, add) => '<span class="tools">' + add + chip('fix', key, '✎', S.fix === key, '', 'Изменить') + '</span>';
 
   // Список из таблицы с «＋» и «✎»: в режиме «Изменить» нажатие открывает пункт в редакторе. bare — без кнопок
   function list(key, bare) {
@@ -164,11 +164,14 @@
     return h;
   }
 
-  // Третья кнопка — «📅 Другая»: поверх неё прозрачное поле даты, нажатие открывает календарь. Выбрал дату — она на кнопке
+  // «9 дек»: полное «9 декабря» на четырёх кнопках в ряд не влезает даже на экран 390px
+  const dayName = iso => (iso.slice(0, 4) === S.d.today.slice(0, 4) ? new Date(iso).toLocaleDateString('ru', { day: 'numeric', month: 'short', timeZone: 'UTC' }).replace('.', '') : day(iso));
+  // «Сегодня», «Вчера», позавчера и календарь — прозрачное поле даты поверх кнопки. Пока выбрана одна из первых трёх, на нём
+  // день перед позавчера: нажатие выбирает его (focusin ниже), а открывшийся календарь — любую другую дату
   function dateRow(label) {
-    const t = S.d.today, y = shiftIso_(t, -1), own = S.f.date !== t && S.f.date !== y;
-    return `<label>${label}</label><div class="row">${chip('set', t, 'Сегодня', S.f.date === t, 'date')}${chip('set', y, 'Вчера', S.f.date === y, 'date')}` +
-      `<div class="chip datepick${own ? ' on' : ''}">📅 ${own ? day(S.f.date) : 'Другая'}<input type="date" data-k="date" value="${esc(S.f.date)}" aria-label="Другая дата"></div></div>`;
+    const t = S.d.today, days = [t, shiftIso_(t, -1), shiftIso_(t, -2)], own = !days.includes(S.f.date), v = own ? S.f.date : shiftIso_(t, -3);
+    return `<label>${label}</label><div class="row dates">` + days.map((d, i) => chip('set', d, i < 2 ? ['Сегодня', 'Вчера'][i] : dayName(d), S.f.date === d, 'date')).join('') +
+      `<div class="chip datepick${own ? ' on' : ''}">${dayName(v)}<input type="date" data-k="date" value="${esc(v)}" aria-label="Календарь"></div></div>`;
   }
 
   function formHtml() {
@@ -317,6 +320,7 @@
     // В режиме «Изменить» — поля самого платежа
     reg: id => {
       const p = id === 'new' ? null : S.d.regular.find(x => x.id === Number(id));
+      if (!p && S.fix) blank(true); // ＋ из режима «Изменить» — выйти из него к чистой форме
       S.pick = p ? p.id : 'new';
       S.ed = null;
       S.f = S.fix === 'regular' ? { name: p.name, amount: p.plan || '', cur: p.cur, cat: p.cat }
@@ -425,6 +429,15 @@
   });
   document.addEventListener('change', e => {
     if (e.target.type === 'date') { S.f.date = e.target.value || S.f.date; render(); } // «Очистить» в календаре iPhone — дата прежняя
+  });
+  // нажатие на календарь выбирает его дату без перерисовки: она закрыла бы календарь, который открылся этим же нажатием
+  document.addEventListener('focusin', e => {
+    const el = e.target;
+    if (el.type !== 'date' || S.f.date === el.value) return;
+    S.f.date = el.value;
+    el.closest('.row').querySelectorAll('.chip.on').forEach(c => c.classList.remove('on'));
+    el.parentNode.classList.add('on');
+    refresh();
   });
 
   async function start() {

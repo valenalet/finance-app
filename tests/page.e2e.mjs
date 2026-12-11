@@ -60,18 +60,24 @@ await page.locator('.kinds').waitFor();
 if (OUT) await shot('1-form');
 assert.equal(await page.locator('#save').isDisabled(), true, 'пустая форма — «Сохранить» неактивна');
 
-// дата: «Сегодня», «Вчера» и «📅 Другая» — календарь; выбранная в нём дата — на кнопке
+// дата: «Сегодня», «Вчера», позавчера и календарь — на нём день перед позавчера; нажал — выбран он, календарь — любая дата
 const today = await btn('Сегодня').getAttribute('data-v'), dateIn = page.locator('input[type=date]'), pick = page.locator('.datepick');
 const before = (iso, n) => new Date(Date.parse(iso) - n * 864e5).toISOString().slice(0, 10);
-assert.equal(await pick.innerText(), '📅 Другая', 'без позавчера');
-assert.equal(await dateIn.inputValue(), today, 'календарь открывается на выбранной дате');
-await btn('Вчера').click();
-assert.equal(await dateIn.inputValue(), before(today, 1));
-await dateIn.fill(before(today, 10));
-assert.ok((await page.locator('.datepick.on').innerText()).startsWith('📅 ' + before(today, 10).slice(8) + '.' + before(today, 10).slice(5, 7)), 'дата из календаря');
-assert.equal(await page.locator('.chip.on[data-k=date]').count(), 0, '«Сегодня» и «Вчера» не выбраны');
+const short = iso => new Date(iso).toLocaleDateString('ru', { day: 'numeric', month: 'short', timeZone: 'UTC' }).replace('.', '');
+assert.equal(await page.locator(`.chip[data-v="${before(today, 2)}"]`).innerText(), short(before(today, 2)), 'третья — позавчера, «9 дек»');
+assert.equal(await pick.innerText(), short(before(today, 3)), 'на календаре — день перед позавчера');
+assert.equal(await dateIn.inputValue(), before(today, 3));
+assert.equal(await page.locator('.datepick.on').count(), 0, 'пока выбрано «Сегодня», календарь не подсвечен');
+await dateIn.focus();
+assert.equal(await page.locator('.datepick.on').count(), 1, 'нажатие на календарь выбирает его дату');
+assert.equal(await page.locator('.chip.on[data-k=date]').count(), 0);
+await page.locator(`.chip[data-v="${before(today, 2)}"]`).click();
+assert.equal(await page.locator('.chip.on[data-k=date]').innerText(), short(before(today, 2)));
+await dateIn.fill(before(today, 40));
+assert.equal(await dateIn.inputValue(), before(today, 40), 'дата из календаря');
+assert.equal(await page.locator('.datepick.on').count(), 1);
 await btn('Сегодня').click();
-assert.equal(await pick.innerText(), '📅 Другая');
+assert.equal(await dateIn.inputValue(), before(today, 3), 'выбрано «Сегодня» — на календаре снова день перед позавчера');
 
 // расход наличными
 await fill('amount', '350');
@@ -108,6 +114,7 @@ assert.equal(await page.locator('.chip.on', { hasText: '☕ Кофе' }).count()
 if (OUT) await shot('2-expense');
 // «Изменить»: переименовать; выбранная остаётся выбранной
 await page.click('[data-act=fix][data-v=cats]');
+assert.equal(await page.locator('[data-act=add][data-v=cats]').count(), 1, '＋ виден и в режиме «Изменить»');
 await page.locator('.chip[data-act=item]', { hasText: 'Кофе' }).click();
 assert.equal(await page.inputValue('#ed-name'), 'Кофе');
 await page.fill('#ed-name', 'кафе');
@@ -210,6 +217,11 @@ await page.click('[data-act=unreg]');
 await toast(/«Интернет» удалён из регулярных/);
 assert.equal(await page.locator('.chip', { hasText: 'Интернет' }).count(), 0);
 assert.equal(await page.locator('.fixing').count(), 0);
+// ＋ из режима «Изменить» — выход из него к новому платежу
+await page.click('[data-act=fix][data-v=regular]');
+await page.click('[data-act=reg][data-v=new]');
+assert.equal(await page.locator('.fixing').count(), 0);
+assert.equal(await page.locator('input[data-k="name"]').count(), 1, 'поле «Название платежа»');
 await btn('Разовый').click();
 
 // история: исправить, отменить, удалить

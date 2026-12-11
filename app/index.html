@@ -51,8 +51,9 @@
   .tools { display: flex; gap: 2px; } /* ＋ и ✎ переносятся на новую строку вместе */
   .chip:is([data-act=add], [data-act=fix], [data-v=new]) { min-width: 40px; padding: 0; font-size: 20px; }
   .chip:is([data-act=add], [data-act=fix], [data-v=new]):not(.on) { background: none; color: var(--btn); } /* кнопки списка, а не его пункты */
-  .fixing .chip:not([data-act=fix]) { box-shadow: inset 0 0 0 1.5px var(--btn); } /* режим «Изменить»: нажатие открывает пункт */
-  .datepick { position: relative; flex: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; } /* «📅 Другая» с прозрачным полем даты поверх */
+  .fixing > .chip { box-shadow: inset 0 0 0 1.5px var(--btn); } /* режим «Изменить»: нажатие открывает пункт */
+  .dates .chip { flex: 1 1 auto; padding: 0 8px; } /* четыре кнопки даты в ряд и на экране 360px */
+  .datepick { position: relative; display: flex; align-items: center; justify-content: center; overflow: hidden; } /* календарь: прозрачное поле даты поверх кнопки */
   .datepick input { position: absolute; inset: 0; min-height: 0; padding: 0; opacity: 0; -webkit-appearance: none; appearance: none; }
   .datepick input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: auto; height: auto; cursor: pointer; } /* Chrome на компьютере открывает календарь только по значку */
   input.emoji { flex: none; width: 48px; padding: 10px 0; text-align: center; }
@@ -94,7 +95,7 @@
 </nav>
 <div id="toast" hidden></div>
 <!-- Logic.js — тот же файл, что на сервере: курсы и комиссии считаются одинаково. ?v= менять при каждой выкладке, иначе Telegram возьмёт старое из кэша -->
-<script src="../apps-script/Logic.js?v=6"></script>
-<script src="app.js?v=6"></script>
+<script src="../apps-script/Logic.js?v=7"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>
