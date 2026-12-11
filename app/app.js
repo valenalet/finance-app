@@ -10,11 +10,11 @@
   // [тип, подпись, значок]; типы операций — как TYPE в Sheets.js
   const KINDS = [['Расход', 'Расход', '💸'], ['Перевод', 'Пополнение', '🔄'], ['Снятие', 'Снятие', '🏧'], [DEPOSIT, 'Залог', '🔒']];
   const NUMS = ['amount', 'charged', 'rub', 'usd', 'fee', 'thb', 'atm', 'markup', 'op'];
-  // Списки формы — вкладки таблицы (LISTS в Api.js): поле формы, кнопка «＋», подсказка в названии, слова для сообщения внизу
+  // Списки формы — вкладки таблицы (LISTS в Api.js): поле формы, подсказка в названии, слова для сообщения внизу
   const LISTS = {
-    cats: { k: 'cat', add: '＋ Новая', ph: 'Название категории', what: ['Категория', 'а'] },
-    curs: { k: 'cur', add: '＋ Новая', ph: 'Например, EUR', what: ['Валюта', 'а'] },
-    sources: { k: 'source', add: '＋ Новый', ph: 'Например, Карта EUR', what: ['Способ оплаты', ''] },
+    cats: { k: 'cat', ph: 'Название категории', what: ['Категория', 'а'] },
+    curs: { k: 'cur', ph: 'Например, EUR', what: ['Валюта', 'а'] },
+    sources: { k: 'source', ph: 'Например, Карта EUR', what: ['Способ оплаты', ''] },
   };
   // d — ответ load; f — поля формы (ключи как data в formData_); edit — ID исправляемой записи;
   // reg — расход «Регулярный», pick — выбранный в нём платёж: ID или 'new' (заводим новый);
@@ -141,18 +141,19 @@
     return '';
   }
 
-  const chip = (act, v, label, on, k) => `<button class="chip${on ? ' on' : ''}" data-act="${act}" data-v="${esc(v)}"${k ? ` data-k="${k}"` : ''}>${label}</button>`;
+  const chip = (act, v, label, on, k, aria) => `<button class="chip${on ? ' on' : ''}" data-act="${act}" data-v="${esc(v)}"${k ? ` data-k="${k}"` : ''}${aria ? ` aria-label="${aria}"` : ''}>${label}</button>`;
   const shown = v => (v === 0 || v == null ? '' : String(v)); // 0 в необязательном поле — пустое поле
   const field = (k, label, ph) => `<div><label>${label}</label><input data-k="${k}" inputmode="decimal" autocomplete="off" value="${esc(shown(S.f[k]))}" placeholder="${ph || ''}"></div>`;
   const text = (k, label, ph, max) => `<label>${label}</label><input data-k="${k}" autocomplete="off" value="${esc(S.f[k])}" placeholder="${ph || ''}"${max ? ` maxlength="${max}"` : ''}>`;
-  const fixChip = key => chip('fix', key, S.fix === key ? 'Готово' : '✎ Изменить', S.fix === key);
+  // кнопки списка — одни значки; режим «Изменить» выключается повторным нажатием или сам после «Сохранить»/«Удалить»
+  const tools = (key, add) => '<span class="tools">' + (S.fix === key ? '' : add) + chip('fix', key, '✎', S.fix === key, '', 'Изменить') + '</span>';
 
-  // Список из таблицы с «＋» и «✎ Изменить»: в режиме «Изменить» нажатие открывает пункт в редакторе. bare — без кнопок
+  // Список из таблицы с «＋» и «✎»: в режиме «Изменить» нажатие открывает пункт в редакторе. bare — без кнопок
   function list(key, bare) {
     const L = LISTS[key], fix = S.fix === key, ed = !bare && S.ed && S.ed.key === key ? S.ed : null;
     let h = `<div class="chips${fix ? ' fixing' : ''}">` + S.d[key].map(x => chip(fix ? 'item' : 'set', x.name, esc((x.emoji ? x.emoji + ' ' : '') + x.name),
       fix ? !!ed && ed.old === x.name : S.f[L.k] === x.name, fix ? key : L.k)).join('');
-    if (!bare) h += (fix ? '' : chip('add', key, L.add, !!ed && !ed.old)) + fixChip(key);
+    if (!bare) h += tools(key, chip('add', key, '＋', !!ed && !ed.old, '', 'Добавить'));
     h += '</div>';
     if (ed) {
       h += `<div class="row" style="margin-top:8px"><input class="emoji" data-e="emoji" autocomplete="off" maxlength="16" value="${esc(ed.emoji)}" placeholder="😀" aria-label="Эмодзи">` +
@@ -163,12 +164,11 @@
     return h;
   }
 
-  // Третья кнопка — поле даты: пока выбраны «Сегодня» или «Вчера», в нём позавчера. Нажатие выбирает его (focusin ниже),
-  // а открывшийся календарь — любую другую дату
+  // Третья кнопка — «📅 Другая»: поверх неё прозрачное поле даты, нажатие открывает календарь. Выбрал дату — она на кнопке
   function dateRow(label) {
     const t = S.d.today, y = shiftIso_(t, -1), own = S.f.date !== t && S.f.date !== y;
     return `<label>${label}</label><div class="row">${chip('set', t, 'Сегодня', S.f.date === t, 'date')}${chip('set', y, 'Вчера', S.f.date === y, 'date')}` +
-      `<input type="date" data-k="date"${own ? ' class="on"' : ''} value="${esc(own ? S.f.date : shiftIso_(t, -2))}"></div>`;
+      `<div class="chip datepick${own ? ' on' : ''}">📅 ${own ? day(S.f.date) : 'Другая'}<input type="date" data-k="date" value="${esc(S.f.date)}" aria-label="Другая дата"></div></div>`;
   }
 
   function formHtml() {
@@ -182,7 +182,7 @@
       const fix = S.fix === 'regular';
       h += `<div class="card"><h3>Регулярные платежи</h3><div class="chips${fix ? ' fixing' : ''}">` + d.regular.map(p => chip('reg', p.id,
         esc(emoji(p.cat) + p.name) + (p.plan ? ' <b>' + esc(money(p.plan, p.cur)) + '</b>' : ''), S.pick === p.id)).join('') +
-        (fix ? '' : chip('reg', 'new', '＋ Новый', S.pick === 'new')) + fixChip('regular') + '</div></div>';
+        tools('regular', chip('reg', 'new', '＋', S.pick === 'new', '', 'Добавить')) + '</div></div>';
       if (fix && !S.pick) return h + '<div class="card hint">Нажми на платёж, чтобы изменить его</div>';
       if (fix) {
         return h + '<div class="card">' + text('name', 'Название', '', 60) + field('amount', 'Сумма') + '<div style="margin-top:8px">' + list('curs', true) + '</div>' +
@@ -193,7 +193,7 @@
     }
     if (k === 'Расход') {
       const card = convCur_(f);
-      // платёж из списка подставляет категорию, валюту, сумму и своё название в комментарий; «＋ Новый» — с полем названия
+      // платёж из списка подставляет категорию, валюту, сумму и своё название в комментарий; «＋» — с полем названия
       h += '<div class="card">' + (S.pick === 'new' ? text('name', 'Название платежа', 'например, Интернет', 60) : '') + dateRow('Дата') + field('amount', 'Сумма') +
         '<div style="margin-top:8px">' + list('curs') + '</div>' +
         '<label>Чем платил</label>' + list('sources') +
@@ -328,14 +328,14 @@
     saveReg: () => run(async () => {
       const id = S.pick, r = await api('saveRegular', { id, data: payload() });
       setData(r);
-      Object.assign(S, { pick: 0, f: {} });
+      blank(true);
       return 'Платёж «' + r.regular.find(p => p.id === id).name + '» сохранён';
     }),
     unreg: () => {
       const p = S.d.regular.find(x => x.id === S.pick);
       ask('Удалить «' + p.name + '» из регулярных платежей? Записанные расходы останутся.').then(yes => yes && run(async () => {
         setData(await api('removeRegular', { id: p.id }));
-        Object.assign(S, { pick: 0, f: {} });
+        blank(true);
         return '«' + p.name + '» удалён из регулярных';
       }));
     },
@@ -360,7 +360,7 @@
         const r = await api('saveItem', { list: ed.key, old: ed.old, name: ed.name, emoji: ed.emoji });
         setData(r);
         if (!ed.old || S.f[L.k] === ed.old) S.f[L.k] = r.name; // новый — сразу выбран, переименованный остаётся выбранным
-        S.ed = null;
+        Object.assign(S, { ed: null, fix: '' });
         return L.what[0] + ' «' + r.name + '» ' + (ed.old ? 'сохранен' : 'добавлен') + L.what[1];
       });
     },
@@ -369,7 +369,7 @@
       ask('Удалить «' + ed.old + '» из списка? Старые записи останутся как есть.').then(yes => yes && run(async () => {
         setData(await api('removeItem', { list: ed.key, name: ed.old }));
         if (S.f[L.k] === ed.old) S.f[L.k] = '';
-        S.ed = null;
+        Object.assign(S, { ed: null, fix: '' });
         return L.what[0] + ' «' + ed.old + '» удален' + L.what[1];
       }));
     },
@@ -423,17 +423,8 @@
     S.f[k] = e.target.value;
     refresh();
   });
-  // без перерисовки: она закрыла бы календарь, который открылся этим же нажатием
-  document.addEventListener('focusin', e => {
-    const el = e.target;
-    if (el.type !== 'date' || S.f.date === el.value) return;
-    S.f.date = el.value;
-    el.classList.add('on');
-    el.parentNode.querySelectorAll('.chip.on').forEach(c => c.classList.remove('on'));
-    refresh();
-  });
   document.addEventListener('change', e => {
-    if (e.target.type === 'date') { S.f.date = e.target.value; render(); }
+    if (e.target.type === 'date') { S.f.date = e.target.value || S.f.date; render(); } // «Очистить» в календаре iPhone — дата прежняя
   });
 
   async function start() {

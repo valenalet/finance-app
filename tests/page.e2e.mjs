@@ -60,19 +60,18 @@ await page.locator('.kinds').waitFor();
 if (OUT) await shot('1-form');
 assert.equal(await page.locator('#save').isDisabled(), true, 'пустая форма — «Сохранить» неактивна');
 
-// дата: третья кнопка — поле с позавчера; нажал — выбрано оно, календарь — любая дата
-const today = await btn('Сегодня').getAttribute('data-v'), dateIn = page.locator('input[type=date]');
+// дата: «Сегодня», «Вчера» и «📅 Другая» — календарь; выбранная в нём дата — на кнопке
+const today = await btn('Сегодня').getAttribute('data-v'), dateIn = page.locator('input[type=date]'), pick = page.locator('.datepick');
 const before = (iso, n) => new Date(Date.parse(iso) - n * 864e5).toISOString().slice(0, 10);
-assert.equal(await dateIn.inputValue(), before(today, 2), 'в поле — позавчера');
-assert.equal(await dateIn.getAttribute('class'), null, 'пока выбрано «Сегодня», поле не подсвечено');
-await dateIn.focus();
-assert.equal(await dateIn.getAttribute('class'), 'on', 'нажатие на поле выбирает позавчера');
-assert.equal(await page.locator('.chip.on', { hasText: 'Сегодня' }).count(), 0);
+assert.equal(await pick.innerText(), '📅 Другая', 'без позавчера');
+assert.equal(await dateIn.inputValue(), today, 'календарь открывается на выбранной дате');
 await btn('Вчера').click();
-assert.equal(await dateIn.inputValue(), before(today, 2), 'выбрано «Вчера» — в поле снова позавчера');
+assert.equal(await dateIn.inputValue(), before(today, 1));
 await dateIn.fill(before(today, 10));
-assert.equal(await page.locator('input[type=date].on').inputValue(), before(today, 10), 'дата из календаря');
+assert.ok((await page.locator('.datepick.on').innerText()).startsWith('📅 ' + before(today, 10).slice(8) + '.' + before(today, 10).slice(5, 7)), 'дата из календаря');
+assert.equal(await page.locator('.chip.on[data-k=date]').count(), 0, '«Сегодня» и «Вчера» не выбраны');
 await btn('Сегодня').click();
+assert.equal(await pick.innerText(), '📅 Другая');
 
 // расход наличными
 await fill('amount', '350');
@@ -115,7 +114,7 @@ await page.fill('#ed-name', 'кафе');
 await page.click('[data-act=saveItem]');
 await toast(/Категория «Кафе» сохранена/);
 if (OUT) await shot('2a-fix');
-await page.click('[data-act=fix][data-v=cats]');
+assert.equal(await page.locator('.fixing').count(), 0, 'после «Сохранить» режим «Изменить» выключен');
 assert.equal(await page.locator('.chip.on', { hasText: '☕ Кафе' }).count(), 1);
 // новая валюта и удаление; THB, USD, RUB не удаляются
 await page.click('[data-act=add][data-v=curs]');
@@ -129,10 +128,14 @@ await page.locator('.chip[data-act=item]', { hasText: 'EUR' }).click();
 await page.click('[data-act=delItem]');
 await toast(/Валюта «EUR» удалена/);
 assert.equal(await page.locator('.chip', { hasText: 'EUR' }).count(), 0);
+assert.equal(await page.locator('.fixing').count(), 0, 'после «Удалить» — тоже');
+await page.click('[data-act=fix][data-v=curs]');
 await page.locator('.chip[data-act=item]', { hasText: 'USD' }).click();
 await page.click('[data-act=delItem]');
 await toast(/только поменять эмодзи/);
+assert.equal(await page.locator('.fixing').count(), 1, 'ошибка — режим остаётся');
 await page.click('[data-act=fix][data-v=curs]');
+assert.equal(await page.locator('.fixing').count(), 0, 'повторное нажатие на ✎ выключает режим');
 
 // пополнение
 await page.locator('.kinds button', { hasText: 'Пополнение' }).click();
@@ -200,11 +203,13 @@ if (OUT) await shot('2c-regular-fix');
 await page.click('#save');
 await toast(/Платёж «Интернет» сохранён/);
 assert.match(await page.locator('.chip', { hasText: 'Интернет' }).innerText(), /750 THB/);
+assert.equal(await page.locator('[data-k="comment"]').count(), 1, 'после «Сохранить» — снова форма расхода');
+await page.click('[data-act=fix][data-v=regular]');
 await page.locator('.chip', { hasText: 'Интернет' }).click();
 await page.click('[data-act=unreg]');
 await toast(/«Интернет» удалён из регулярных/);
 assert.equal(await page.locator('.chip', { hasText: 'Интернет' }).count(), 0);
-await page.click('[data-act=fix][data-v=regular]');
+assert.equal(await page.locator('.fixing').count(), 0);
 await btn('Разовый').click();
 
 // история: исправить, отменить, удалить
