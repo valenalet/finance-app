@@ -5,11 +5,15 @@ const OP_KEYS = ['id', 'date', 'type', 'cat', 'amount', 'cur', 'source', 'charge
 // Регулярные платежи — заготовки; оплачен ли платёж в месяце, видно по «Операциям» (regularStates_)
 const REG_KEYS = ['id', 'name', 'cat', 'plan', 'cur', 'period', 'day'];
 const DEP_KEYS = ['id', 'name', 'amount', 'cur', 'status', 'date', 'returnedAt'];
+// Списки формы — вкладки «название | эмодзи»: категории, валюты, чем платил (items_)
+const LIST_KEYS = ['name', 'emoji'];
 const SHEETS = {
   ops: { name: 'Операции', header: ['ID', 'Дата', 'Тип', 'Категория', 'Сумма', 'Валюта', 'Способ оплаты', 'Списано с карты', 'Получено', 'Валюта получения', 'Курс', 'Пара валют', 'Комментарий', 'Статус', 'Комиссия к операции', 'Создано'] },
   regular: { name: 'Регулярные платежи', header: ['ID', 'Название', 'Категория', 'Плановая сумма', 'Валюта', 'Периодичность', 'Плановый день оплаты'] },
   deposits: { name: 'Залоги', header: ['ID', 'Название', 'Сумма', 'Валюта', 'Статус', 'Дата внесения', 'Дата возврата'] },
   cats: { name: 'Категории', header: ['Категория', 'Эмодзи'] },
+  curs: { name: 'Валюты', header: ['Валюта', 'Эмодзи'] },
+  sources: { name: 'Чем платил', header: ['Способ оплаты', 'Эмодзи'] },
 };
 // Значения в таблице пишутся с большой буквы, читаются без учёта регистра (canon_ в readOps_/readRegular_)
 const TYPE = { expense: 'Расход', transfer: 'Перевод', withdraw: 'Снятие' };
@@ -25,7 +29,7 @@ const sheets_ = {};
 function sheet_(key) { return sheets_[key] || (sheets_[key] = ss().getSheetByName(SHEETS[key].name)); }
 
 // Читаем все вкладки одним запросом Sheets API (~0,2 с вместо 1,5–2 с через SpreadsheetApp) и держим до конца запуска.
-// Даты приходят числом дней с 30.12.1899 (isoOf_). Записи (writeRow_, addCategoryRow_, deleteRows_) сразу правят и этот кэш.
+// Даты приходят числом дней с 30.12.1899 (isoOf_). Записи (writeRow_, deleteRows_) сразу правят и этот кэш.
 let tabs_;
 function tab_(key) {
   if (!tabs_) {
@@ -119,7 +123,7 @@ function readOps_() {
     date: isoOf_(o.date),
     type: canon_(o.type, Object.values(TYPE)),
     status: canon_(o.status, [ACTIVE, CANCELLED]),
-    source: canon_(o.source, SOURCES),
+    source: canon_(o.source, names_('sources')),
     comment: o.parent ? canon_(o.comment, Object.values(FEE)) : o.comment, // по тексту находится комиссия
   }));
   // «Списано с карты» вписали в таблицу вручную — досчитываем курс и пару валют
@@ -193,17 +197,15 @@ function addDeposit_(x) {
   return x;
 }
 
-function catRows_() { return tab_('cats').slice(1); }
-// Эмодзи из колонки «Эмодзи» вкладки «Категории», '' — если не задано
-function catEmoji_(name) {
-  const r = catRows_().find(x => String(x[0]).trim() === name);
-  return r && r[1] ? String(r[1]).trim() : '';
+// Пункты списка в порядке вкладки: { row, name, emoji }. В операциях хранится название, эмодзи — только для показа
+function items_(key) {
+  return readRows_(key, LIST_KEYS, 'name').map(x => Object.assign(x, { name: String(x.name).trim(), emoji: String(x.emoji).trim() })).filter(x => x.name);
 }
-// «🛒 Продукты»; без эмодзи — просто название. В операциях хранится название.
+function names_(key) { return items_(key).map(x => x.name); }
+function categories_() { return names_('cats'); }
+function catEmoji_(name) { const c = items_('cats').find(x => x.name === name); return c ? c.emoji : ''; }
+// «🛒 Продукты»; без эмодзи — просто название
 function catLabel_(name) { return (catEmoji_(name) ? catEmoji_(name) + ' ' : '') + name; }
-
-function categories_() { return catRows_().map(r => String(r[0]).trim()).filter(Boolean); }
-function addCategoryRow_(name) { const rows = tab_('cats'); rows.push([name]); pending_.push({ key: 'cats', row: rows.length, col: 0, values: [name], append: true }); }
 
 // Создаёт недостающие вкладки. Существующие вкладки с данными не трогает — повторный запуск безопасен.
 function setupSheets_() {
@@ -220,6 +222,8 @@ function setupSheets_() {
     }),
     cats: [['Продукты', '🛒'], ['Рестораны', '🍽️'], ['Жильё', '🏠'], ['Транспорт', '🛵'], ['Связь', '📱'], ['ЖКХ', '💡'], ['Подписки', '📺'],
       ['Покупки', '🛍️'], ['Развлечения', '🎉'], ['Прочее', '📦'], [FEE_CATEGORY, '🏦']],
+    curs: [['THB', '🇹🇭'], ['USD', '🇺🇸'], ['RUB', '🇷🇺']],
+    sources: SOURCES.map(s => [s, s === 'Наличные' ? '💵' : '💳']),
   };
   Object.keys(SHEETS).forEach(key => {
     const def = SHEETS[key];

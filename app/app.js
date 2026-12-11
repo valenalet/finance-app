@@ -5,22 +5,28 @@
   'use strict';
   const tg = window.Telegram && Telegram.WebApp && Telegram.WebApp.initData ? Telegram.WebApp : null;
   const API = new URLSearchParams(location.search).get('api') || '';
-  const V = 2; // API_VERSION в Api.js
+  const V = 3; // API_VERSION в Api.js
   const DEPOSIT = 'Залог'; // в форме — четвёртый тип записи; на сервере это вкладка «Залоги», а не операция
   // [тип, подпись, значок]; типы операций — как TYPE в Sheets.js
   const KINDS = [['Расход', 'Расход', '💸'], ['Перевод', 'Пополнение', '🔄'], ['Снятие', 'Снятие', '🏧'], [DEPOSIT, 'Залог', '🔒']];
   const NUMS = ['amount', 'charged', 'rub', 'usd', 'fee', 'thb', 'atm', 'markup', 'op'];
-  const FLAGS = { THB: '🇹🇭', USD: '🇺🇸', RUB: '🇷🇺' };
+  // Списки формы — вкладки таблицы (LISTS в Api.js): поле формы, кнопка «＋», подсказка в названии, слова для сообщения внизу
+  const LISTS = {
+    cats: { k: 'cat', add: '＋ Новая', ph: 'Название категории', what: ['Категория', 'а'] },
+    curs: { k: 'cur', add: '＋ Новая', ph: 'Например, EUR', what: ['Валюта', 'а'] },
+    sources: { k: 'source', add: '＋ Новый', ph: 'Например, Карта EUR', what: ['Способ оплаты', ''] },
+  };
   // d — ответ load; f — поля формы (ключи как data в formData_); edit — ID исправляемой записи;
-  // reg — расход «Регулярный», pick — выбранный в нём платёж: ID или 'new' (заводим новый)
-  const S = { tab: 'add', d: null, kind: 'Расход', f: {}, edit: 0, newCat: false, reg: false, pick: 0, month: '', stats: null, busy: false };
+  // reg — расход «Регулярный», pick — выбранный в нём платёж: ID или 'new' (заводим новый);
+  // fix — список в режиме «Изменить» (ключ LISTS или 'regular'); ed — открытый редактор пункта { key, old, name, emoji }, old пустой — новый
+  const S = { tab: 'add', d: null, kind: 'Расход', f: {}, edit: 0, ed: null, fix: '', reg: false, pick: 0, month: '', stats: null, busy: false };
   const $app = document.getElementById('app');
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   // «1 234,5» → 1234.5; пусто → 0; не число → NaN
   const num = v => Number(String(v == null ? '' : v).replace(/\s/g, '').replace(',', '.'));
   const money = (v, cur) => fmt_(v) + ' ' + cur;
-  const rank = c => (CURRENCIES.indexOf(c) + 1) || 99;
+  const rank = c => (S.d.curs.findIndex(x => x.name === c) + 1) || 99;
   const sums = m => Object.keys(m).sort((a, b) => rank(a) - rank(b)).map(c => money(m[c], c));
   const emoji = name => { const c = S.d.cats.find(x => x.name === name); return c && c.emoji ? c.emoji + ' ' : ''; };
   const day = iso => (!/^\d{4}-\d\d-\d\d$/.test(iso || '') ? iso || '' : iso.slice(0, 4) === S.d.today.slice(0, 4) ? dmy_(iso).slice(0, 5) : dmy_(iso));
@@ -85,17 +91,23 @@
 
   /* ---------- форма ---------- */
 
-  function blank() { S.f = { date: S.d.today, cur: CURRENCIES[0], comment: '' }; S.edit = 0; S.newCat = false; S.pick = 0; }
+  // Чистая форма; keep — оставить дату и валюту (смена типа записи или режима)
+  function blank(keep) {
+    S.f = { date: (keep && S.f.date) || S.d.today, cur: (keep && S.f.cur) || (S.d.curs[0] || {}).name, comment: '' };
+    Object.assign(S, { edit: 0, ed: null, fix: '', pick: 0 });
+  }
   const regMode = () => S.kind === 'Расход' && !S.edit && S.reg;
+  const has = (key, v) => S.d[key].some(x => x.name === v);
 
   // Обязательное заполнено, необязательные суммы пустые или числа. Окончательно форму проверяет сервер
   function complete() {
-    const f = S.f, pos = k => num(f[k]) > 0, opt = (...ks) => ks.every(k => num(f[k]) >= 0);
-    if (!f.date || (regMode() && !(S.pick && String(f.comment || '').trim()))) return false; // регулярный — с выбранным платежом
-    if (S.kind === 'Расход') return pos('amount') && opt('charged') && SOURCES.includes(f.source) && S.d.cats.some(c => c.name === f.cat);
+    const f = S.f, pos = k => num(f[k]) > 0, opt = (...ks) => ks.every(k => num(f[k]) >= 0), named = () => !!String(f.name || '').trim();
+    if (S.fix === 'regular') return named() && opt('amount') && has('curs', f.cur) && has('cats', f.cat); // правка самого платежа
+    if (!f.date || (regMode() && S.pick === 'new' && !named())) return false; // новый платёж — с названием
+    if (S.kind === 'Расход') return pos('amount') && opt('charged') && has('curs', f.cur) && has('sources', f.source) && has('cats', f.cat);
     if (S.kind === 'Перевод') return pos('rub') && pos('usd') && opt('fee');
     if (S.kind === 'Снятие') return pos('thb') && pos('usd') && opt('atm', 'markup', 'op');
-    return pos('amount') && !!String(f.name || '').trim();
+    return pos('amount') && named() && has('curs', f.cur);
   }
 
   function payload() {
@@ -107,6 +119,10 @@
   // Подсказка под формой: курс, комиссии, потери — по мере ввода
   function calcText() {
     const f = S.f, n = k => num(f[k]) || 0;
+    if (S.kind === 'Расход') {
+      const card = convCur_(f), r = card && n('amount') && n('charged') ? pairRate_(n('amount'), f.cur, n('charged'), card) : null;
+      return r ? 'Курс ' + fmt_(r.rate) + ' ' + r.label : '';
+    }
     if (S.kind === 'Перевод') {
       const c = calcTransfer_([n('rub'), n('usd')], { fee: n('fee') }), m = (f.date || S.d.today).slice(0, 7);
       return [c ? 'Курс ' + fmt_(c.rate) + ' RUB/USD' : '',
@@ -129,7 +145,23 @@
   const shown = v => (v === 0 || v == null ? '' : String(v)); // 0 в необязательном поле — пустое поле
   const field = (k, label, ph) => `<div><label>${label}</label><input data-k="${k}" inputmode="decimal" autocomplete="off" value="${esc(shown(S.f[k]))}" placeholder="${ph || ''}"></div>`;
   const text = (k, label, ph, max) => `<label>${label}</label><input data-k="${k}" autocomplete="off" value="${esc(S.f[k])}" placeholder="${ph || ''}"${max ? ` maxlength="${max}"` : ''}>`;
-  const curs = () => '<div class="chips">' + CURRENCIES.map(c => chip('set', c, (FLAGS[c] ? FLAGS[c] + ' ' : '') + c, S.f.cur === c, 'cur')).join('') + '</div>';
+  const fixChip = key => chip('fix', key, S.fix === key ? 'Готово' : '✎ Изменить', S.fix === key);
+
+  // Список из таблицы с «＋» и «✎ Изменить»: в режиме «Изменить» нажатие открывает пункт в редакторе. bare — без кнопок
+  function list(key, bare) {
+    const L = LISTS[key], fix = S.fix === key, ed = !bare && S.ed && S.ed.key === key ? S.ed : null;
+    let h = `<div class="chips${fix ? ' fixing' : ''}">` + S.d[key].map(x => chip(fix ? 'item' : 'set', x.name, esc((x.emoji ? x.emoji + ' ' : '') + x.name),
+      fix ? !!ed && ed.old === x.name : S.f[L.k] === x.name, fix ? key : L.k)).join('');
+    if (!bare) h += (fix ? '' : chip('add', key, L.add, !!ed && !ed.old)) + fixChip(key);
+    h += '</div>';
+    if (ed) {
+      h += `<div class="row" style="margin-top:8px"><input class="emoji" data-e="emoji" autocomplete="off" maxlength="16" value="${esc(ed.emoji)}" placeholder="😀" aria-label="Эмодзи">` +
+        `<input id="ed-name" data-e="name" autocomplete="off" value="${esc(ed.name)}" placeholder="${L.ph}"></div>` +
+        `<div class="row" style="margin-top:8px"><button class="btn small" data-act="saveItem">${ed.old ? 'Сохранить' : 'Добавить'}</button>` +
+        (ed.old ? '<button class="btn small danger" data-act="delItem">Удалить</button>' : '') + '</div>';
+    }
+    return h;
+  }
 
   // Третья кнопка — поле даты: пока выбраны «Сегодня» или «Вчера», в нём позавчера. Нажатие выбирает его (focusin ниже),
   // а открывшийся календарь — любую другую дату
@@ -147,20 +179,27 @@
 
     if (k === 'Расход' && !S.edit) h += '<div class="chips seg">' + chip('mode', '', 'Разовый', !S.reg) + chip('mode', '1', 'Регулярный', S.reg) + '</div>';
     if (regMode()) {
-      h += '<div class="card"><h3>Регулярные платежи</h3><div class="chips">' + d.regular.map(p => chip('reg', p.id,
-        esc(emoji(p.cat) + p.name) + (p.plan ? ' <b>' + esc(money(p.plan, p.cur)) + '</b>' : '') + (p.paid ? ' ✓' : ''), S.pick === p.id)).join('') +
-        chip('reg', 'new', '＋ Новый', S.pick === 'new') + '</div>' +
-        (d.regular.some(p => p.paid) ? '<div class="hint" style="margin-top:8px">✓ — уже оплачен</div>' : '') + '</div>';
-      if (!S.pick) return h; // сначала выбрать платёж
+      const fix = S.fix === 'regular';
+      h += `<div class="card"><h3>Регулярные платежи</h3><div class="chips${fix ? ' fixing' : ''}">` + d.regular.map(p => chip('reg', p.id,
+        esc(emoji(p.cat) + p.name) + (p.plan ? ' <b>' + esc(money(p.plan, p.cur)) + '</b>' : ''), S.pick === p.id)).join('') +
+        (fix ? '' : chip('reg', 'new', '＋ Новый', S.pick === 'new')) + fixChip('regular') + '</div></div>';
+      if (fix && !S.pick) return h + '<div class="card hint">Нажми на платёж, чтобы изменить его</div>';
+      if (fix) {
+        return h + '<div class="card">' + text('name', 'Название', '', 60) + field('amount', 'Сумма') + '<div style="margin-top:8px">' + list('curs', true) + '</div>' +
+          '<label>Категория</label>' + list('cats', true) + '</div>' +
+          `<button id="save" class="btn" data-act="saveReg"${S.busy || !complete() ? ' disabled' : ''}>Сохранить</button>` +
+          '<button class="btn danger" data-act="unreg">Удалить</button>';
+      }
     }
     if (k === 'Расход') {
-      // у платежа из списка комментарий — его название: по нему видно, что платёж оплачен
-      h += '<div class="card">' + (S.pick === 'new' ? text('comment', 'Название платежа', 'Например, Интернет', 60) : '') + dateRow('Дата') + field('amount', 'Сумма') + '<div style="margin-top:8px">' + curs() + '</div>' +
-        '<label>Чем платил</label><div class="chips">' + SOURCES.map(s => chip('set', s, (s === 'Наличные' ? '💵 ' : '💳 ') + s, f.source === s, 'source')).join('') + '</div>' +
-        '<label>Категория</label><div class="chips">' + d.cats.map(c => chip('set', c.name, esc(emoji(c.name) + c.name), f.cat === c.name, 'cat')).join('') +
-        chip('newCat', '', '＋ Новая', S.newCat) + '</div>' +
-        (S.newCat ? '<div class="row" style="margin-top:8px"><input id="newcat" autocomplete="off" placeholder="Название категории"><button class="btn small" data-act="addCat">Добавить</button></div>' : '') +
-        (regMode() ? '' : text('comment', 'Комментарий', 'Необязательно')) + '</div>';
+      const card = convCur_(f);
+      // платёж из списка подставляет категорию, валюту, сумму и своё название в комментарий; «＋ Новый» — с полем названия
+      h += '<div class="card">' + (S.pick === 'new' ? text('name', 'Название платежа', 'например, Интернет', 60) : '') + dateRow('Дата') + field('amount', 'Сумма') +
+        '<div style="margin-top:8px">' + list('curs') + '</div>' +
+        '<label>Чем платил</label>' + list('sources') +
+        (card ? field('charged', 'Списано с карты, ' + card) : '') +
+        '<label>Категория</label>' + list('cats') +
+        text('comment', 'Комментарий', 'Необязательно') + '</div>';
     }
     if (k === 'Перевод') {
       h += '<div class="card">' + dateRow('Дата') + '<div class="grid2">' + field('rub', 'Перевёл, RUB') + field('usd', 'Пришло, USD') + '</div>' +
@@ -168,7 +207,7 @@
     }
     if (k === 'Снятие') {
       h += '<div class="card">' + dateRow('Дата') + '<div class="grid2">' + field('thb', 'Выдано, THB') + field('atm', 'Access fee, THB', '0') +
-        field('markup', 'Mark-up, %', 'Нет') + field('op', 'Total amount, USD', 'Нет') + '</div>' +
+        field('markup', 'Mark-up, %', 'нет') + field('op', 'Total amount, USD', 'нет') + '</div>' +
         '<div class="hint" style="margin-top:6px">Mark-up и total amount — с чека, если банкомат сам перевёл в USD</div>' +
         field('usd', 'Списано с карты всего, USD') + text('comment', 'Комментарий', 'Необязательно') + '</div>';
     }
@@ -179,12 +218,11 @@
           `<div class="hint">${esc(money(x.amount, x.cur) + (x.date ? ' · с ' + day(x.date) : ''))}</div></div>` +
           `<button class="btn small ghost" data-act="returned" data-v="${x.id}">Вернули</button></div>`).join('') + '</div>';
       }
-      h += '<div class="card"><h3>Новый залог</h3>' + text('name', 'За что', 'Аренда квартиры') + field('amount', 'Сумма') +
-        '<div style="margin-top:8px">' + curs() + '</div>' + dateRow('Когда внёс') + '</div>';
+      h += '<div class="card"><h3>Новый залог</h3>' + text('name', 'За что', 'аренда квартиры') + field('amount', 'Сумма') +
+        '<div style="margin-top:8px">' + list('curs') + '</div>' + dateRow('Когда внёс') + '</div>';
     }
     h += `<div id="calc" class="calc hint">${calcText()}</div>`;
     h += `<button id="save" class="btn" data-act="save"${S.busy || !complete() ? ' disabled' : ''}>Сохранить</button>`;
-    if (regMode() && S.pick !== 'new') h += '<button class="btn ghost" data-act="unreg">Убрать из регулярных</button>';
     if (S.edit) h += '<button class="btn danger" data-act="cancelOp">Отменить запись</button>';
     return h;
   }
@@ -203,8 +241,8 @@
       blank();
       return 'Залог «' + name + '» записан';
     }
-    const was = S.edit, fresh = regMode() && S.pick === 'new', name = S.f.comment.trim();
-    const r = await api('saveOp', { type: S.kind, id: was || undefined, data: payload(), newRegular: fresh || undefined });
+    const was = S.edit, fresh = regMode() && S.pick === 'new', name = String(S.f.name || '').trim();
+    const r = await api('saveOp', { type: S.kind, id: was || undefined, data: payload(), newRegular: fresh ? name : undefined });
     setData(r);
     blank();
     if (was) S.tab = 'hist';
@@ -271,44 +309,74 @@
 
   const ACT = {
     tab: t => { S.tab = t; render(); scrollTo(0, 0); if (t === 'stats') loadStats(); },
-    kind: v => { S.kind = v; S.f = { date: S.f.date, cur: S.f.cur, comment: '' }; S.newCat = false; S.pick = 0; render(); },
-    mode: v => { S.reg = !!v; S.f = { date: S.f.date, cur: S.f.cur, comment: '' }; S.newCat = false; S.pick = 0; render(); },
+    kind: v => { S.kind = v; blank(true); render(); },
+    mode: v => { S.reg = !!v; blank(true); render(); },
     // сменили валюту или карту — прежнее «Списано с карты» было в другой валюте
     set: (v, k) => { if ((k === 'cur' || k === 'source') && S.f[k] !== v) S.f.charged = ''; S.f[k] = v; render(); },
-    // платёж подставляет категорию, валюту и плановую сумму; дата и «Чем платил» остаются
+    // платёж подставляет категорию, валюту, плановую сумму и название в комментарий; дата и «Чем платил» остаются.
+    // В режиме «Изменить» — поля самого платежа
     reg: id => {
       const p = id === 'new' ? null : S.d.regular.find(x => x.id === Number(id));
       S.pick = p ? p.id : 'new';
-      S.f = p ? { date: S.f.date, source: S.f.source, cat: p.cat, cur: p.cur, comment: p.name, amount: p.plan || '' }
-        : { date: S.f.date, source: S.f.source, cur: S.f.cur, comment: '' };
-      S.newCat = false;
+      S.ed = null;
+      S.f = S.fix === 'regular' ? { name: p.name, amount: p.plan || '', cur: p.cur, cat: p.cat }
+        : p ? { date: S.f.date, source: S.f.source, cat: p.cat, cur: p.cur, comment: p.name, amount: p.plan || '' }
+        : { date: S.f.date, source: S.f.source, cur: S.f.cur, comment: '', name: '' };
       render();
-      if (!p) document.querySelector('input[data-k="comment"]').focus();
+      if (!p) document.querySelector('input[data-k="name"]').focus();
     },
+    saveReg: () => run(async () => {
+      const id = S.pick, r = await api('saveRegular', { id, data: payload() });
+      setData(r);
+      Object.assign(S, { pick: 0, f: {} });
+      return 'Платёж «' + r.regular.find(p => p.id === id).name + '» сохранён';
+    }),
     unreg: () => {
       const p = S.d.regular.find(x => x.id === S.pick);
-      ask('Убрать «' + p.name + '» из регулярных платежей? Записанные расходы останутся.').then(yes => yes && run(async () => {
+      ask('Удалить «' + p.name + '» из регулярных платежей? Записанные расходы останутся.').then(yes => yes && run(async () => {
         setData(await api('removeRegular', { id: p.id }));
-        S.pick = 0;
-        S.f = { date: S.f.date, cur: S.f.cur, comment: '' };
-        return '«' + p.name + '» убран из регулярных';
+        Object.assign(S, { pick: 0, f: {} });
+        return '«' + p.name + '» удалён из регулярных';
       }));
     },
-    newCat: () => { S.newCat = !S.newCat; render(); if (S.newCat) document.getElementById('newcat').focus(); },
-    addCat: () => {
-      const name = document.getElementById('newcat').value; // до run: он перерисует форму, и поле опустеет
+    // «＋» у списка: открыть или закрыть редактор нового пункта
+    add: key => {
+      S.ed = S.ed && S.ed.key === key && !S.ed.old ? null : { key, name: '', emoji: '' };
+      S.fix = '';
+      render();
+      if (S.ed) document.getElementById('ed-name').focus();
+    },
+    fix: key => {
+      const on = S.fix !== key;
+      if (key === 'regular') blank(true); // из правки платежа — обратно к чистой форме расхода
+      S.fix = on ? key : '';
+      S.ed = null;
+      render();
+    },
+    item: (name, key) => { const x = S.d[key].find(y => y.name === name); S.ed = { key, old: x.name, name: x.name, emoji: x.emoji }; render(); },
+    saveItem: () => {
+      const ed = S.ed, L = LISTS[ed.key];
       run(async () => {
-        const r = await api('addCategory', { name });
+        const r = await api('saveItem', { list: ed.key, old: ed.old, name: ed.name, emoji: ed.emoji });
         setData(r);
-        S.newCat = false;
-        S.f.cat = r.name;
-        return 'Категория «' + r.name + '» добавлена';
+        if (!ed.old || S.f[L.k] === ed.old) S.f[L.k] = r.name; // новый — сразу выбран, переименованный остаётся выбранным
+        S.ed = null;
+        return L.what[0] + ' «' + r.name + '» ' + (ed.old ? 'сохранен' : 'добавлен') + L.what[1];
       });
+    },
+    delItem: () => {
+      const ed = S.ed, L = LISTS[ed.key];
+      ask('Удалить «' + ed.old + '» из списка? Старые записи останутся как есть.').then(yes => yes && run(async () => {
+        setData(await api('removeItem', { list: ed.key, name: ed.old }));
+        if (S.f[L.k] === ed.old) S.f[L.k] = '';
+        S.ed = null;
+        return L.what[0] + ' «' + ed.old + '» удален' + L.what[1];
+      }));
     },
     save: () => run(save),
     open: id => {
       const o = S.d.recent.find(x => x.id === Number(id));
-      Object.assign(S, { tab: 'add', kind: o.type, f: Object.assign({}, o.data), edit: o.id, newCat: false, pick: 0 });
+      Object.assign(S, { tab: 'add', kind: o.type, f: Object.assign({}, o.data), edit: o.id, ed: null, fix: '', pick: 0 });
       render();
       scrollTo(0, 0);
     },
@@ -347,6 +415,7 @@
     ACT[b.dataset.act](b.dataset.v, b.dataset.k);
   });
   document.addEventListener('input', e => {
+    if (e.target.dataset.e) { S.ed[e.target.dataset.e] = e.target.value; return; } // редактор пункта списка
     const k = e.target.dataset.k;
     if (!k || e.target.type === 'date') return;
     // в суммах — только цифры, пробел и разделитель: буквы и прочее стираются сразу

@@ -2,7 +2,7 @@
 // Страница шлёт POST без ?s= с JSON {action, v, initData, ...}; doPost (Main.js) передаёт его в apiPost_.
 // Отвечаем JSON {ok: true, result} или {ok: false, error}. Ответ ContentService уходит редиректом 302 — браузер проходит его сам.
 
-const API_VERSION = 2; // страница шлёт свой номер; другой — «обнови приложение», чтобы старая страница не записала по-старому
+const API_VERSION = 3; // страница шлёт свой номер; другой — «обнови приложение», чтобы старая страница не записала по-старому
 // Комментарии строк-комиссий: по ним комиссия находится при исправлении операции
 const FEE = { transfer: 'Комиссия за перевод', atm: 'Access fee банкомата', markup: 'Наценка курса банкомата', bank: 'Комиссия банка' };
 const DEPOSIT_CAT = '🔒 Залоги'; // псевдокатегория статистики: залог — расход месяца внесения
@@ -11,10 +11,10 @@ const RECENT = 30; // сколько последних записей отда�
 const API = {
   load: () => apiLoad_(),
   stats: req => statsData_(/^\d{4}-\d\d$/.test(req.month) ? req.month : today_().slice(0, 7)),
-  // newRegular: расход по новому регулярному платежу — платёж заводится тут же, название берётся из комментария
+  // newRegular: название нового регулярного платежа — он заводится вместе с расходом; без комментария расход подписан названием
   saveOp: req => {
     const d = formData_(req.type, req.data);
-    if (req.newRegular && !req.id) d.comment = ensureRegular_(req.type, d);
+    if (req.newRegular && !req.id) { const name = ensureRegular_(req.type, d, req.newRegular); d.comment = d.comment || name; }
     const op = storeOp_(req.type, d, req.id ? Number(req.id) : null);
     if (!op) throw new Error('Эту запись уже нельзя исправить: она отменена или удалена');
     return Object.assign({ id: op.id }, apiLoad_());
@@ -26,13 +26,18 @@ const API = {
     if (op) eraseOp_(op.id);
     return apiLoad_();
   },
-  addCategory: req => {
-    const name = ensureCategory_(String(req.name || ''));
-    if (!name) throw new Error('Название категории — до 40 символов, без «/»');
-    return Object.assign({ name }, apiLoad_());
-  },
+  // Пункт списка формы (LISTS): новый или правка пункта old — название и эмодзи
+  saveItem: req => Object.assign({ name: saveItem_(req.list, req.old, req.name, req.emoji) }, apiLoad_()),
+  removeItem: req => { removeItem_(req.list, req.name); return apiLoad_(); },
   addDeposit: req => { const x = addDeposit_(depositData_(req.data)); return Object.assign({ id: x.id }, apiLoad_()); },
   returnDeposit: req => { returnDepositRow_(Number(req.id)); return apiLoad_(); },
+  saveRegular: req => {
+    const p = readRegular_().find(x => Number(x.id) === Number(req.id)), d = req.data || {};
+    if (!p) throw new Error('Этого платежа уже нет');
+    writeRegular_(Object.assign(p, { name: regularName_(d.name, p.id), cat: inList_('cats', d.cat, 'Категория'),
+      cur: inList_('curs', d.cur, 'Валюта'), plan: amount_(d, 'amount', 'Сумма', true) || '' }));
+    return apiLoad_();
+  },
   // Строка платежа стирается; расходы, записанные по нему, остаются
   removeRegular: req => { const p = readRegular_().find(x => Number(x.id) === Number(req.id)); if (p) deleteRows_('regular', [p.row]); return apiLoad_(); },
 };
@@ -91,7 +96,7 @@ function checkInit_(initData) {
 // ---------- Что отдаём странице ----------
 
 function apiLoad_() {
-  const today = today_(), ops = readOps_();
+  const today = today_(), ops = readOps_(), list = key => items_(key).map(x => ({ name: x.name, emoji: x.emoji }));
   const transferred = {}; // { 'yyyy-MM': RUB } — подсказка «уже переведено за месяц» для даты из формы
   ops.filter(o => o.type === TYPE.transfer && o.status === ACTIVE).forEach(o => {
     const m = o.date.slice(0, 7);
@@ -99,8 +104,8 @@ function apiLoad_() {
   });
   return {
     today,
-    cats: catRows_().map(r => ({ name: String(r[0]).trim(), emoji: r[1] ? String(r[1]).trim() : '' })).filter(c => c.name),
-    regular: regularStates_(today.slice(0, 7)).map(p => ({ id: p.id, name: p.name, cat: p.cat || 'Прочее', cur: p.cur, plan: Number(p.plan) || 0, paid: p.state !== 'due' })),
+    cats: list('cats'), curs: list('curs'), sources: list('sources'),
+    regular: regularStates_(today.slice(0, 7)).map(p => ({ id: p.id, name: p.name, cat: p.cat || 'Прочее', cur: p.cur, plan: Number(p.plan) || 0 })),
     deposits: readDeposits_().map(x => ({ id: x.id, name: x.name, amount: Number(x.amount), cur: x.cur, status: x.status, date: x.date, returnedAt: x.returnedAt })),
     transferred,
     recent: ops.filter(o => !o.parent).sort((a, b) => b.id - a.id).slice(0, RECENT).map(opView_),
@@ -160,7 +165,7 @@ function amount_(d, key, field, optional) {
   return isFinite(v) && v >= 0 && (optional || v > 0) ? v : bad_(field);
 }
 
-function currency_(v) { return CURRENCIES.indexOf(v) >= 0 ? v : bad_('Валюта'); }
+function inList_(key, v, field) { return names_(key).indexOf(v) >= 0 ? v : bad_(field); }
 
 // Данные формы → те же поля, что собирает диалог чат-бота (flow_)
 function formData_(type, d) {
@@ -168,9 +173,8 @@ function formData_(type, d) {
   const base = { date: isoDate_(d.date), comment: String(d.comment || '').trim().slice(0, 300) };
   if (type === TYPE.expense) {
     const o = Object.assign(base, {
-      amount: amount_(d, 'amount', 'Сумма'), cur: currency_(d.cur),
-      source: SOURCES.indexOf(d.source) >= 0 ? d.source : bad_('Чем платил'),
-      cat: categories_().indexOf(d.cat) >= 0 ? d.cat : bad_('Категория'),
+      amount: amount_(d, 'amount', 'Сумма'), cur: inList_('curs', d.cur, 'Валюта'),
+      source: inList_('sources', d.source, 'Чем платил'), cat: inList_('cats', d.cat, 'Категория'),
     });
     o.charged = convCur_(o) ? amount_(d, 'charged', 'Списано с карты', true) : 0;
     return o;
@@ -191,7 +195,7 @@ function depositData_(d) {
   d = d || {};
   const name = cap_(String(d.name || '').trim());
   if (!name || name.length > 60) bad_('За что залог');
-  return { name, amount: amount_(d, 'amount', 'Сумма'), cur: currency_(d.cur), date: isoDate_(d.date) };
+  return { name, amount: amount_(d, 'amount', 'Сумма'), cur: inList_('curs', d.cur, 'Валюта'), date: isoDate_(d.date) };
 }
 
 // ---------- Запись операций: общая для приложения и чат-бота ----------
@@ -224,23 +228,77 @@ function eraseOp_(id) {
   deleteRows_('ops', readOps_().filter(o => o.id === id || o.parent === id).map(o => o.row));
 }
 
-// Название новой категории → как оно записано во вкладке (существующая не дублируется); null — название не годится
-function ensureCategory_(name) {
-  name = cap_(name.trim());
-  if (!name || name.length > 40 || name.startsWith('/')) return null;
-  const existing = categories_().find(c => norm_(c) === norm_(name));
-  if (!existing) addCategoryRow_(name);
-  return existing || name;
+// Списки формы: проверка названия и где оно записано — при переименовании старые записи переходят на новое название
+const LISTS = {
+  cats: { field: 'Название категории', ok: s => s.length <= 40 && !s.startsWith('/'), refs: { ops: ['cat'], regular: ['cat'] } },
+  curs: { field: 'Валюта', ok: s => /^[A-Z]{3}$/.test(s), refs: { ops: ['cur'], regular: ['cur'], deposits: ['cur'] } },
+  sources: { field: 'Чем платил', ok: s => s.length <= 30, refs: { ops: ['source'] } },
+};
+function list_(key) { return own_(LISTS, key) ? LISTS[key] : bad_('Список'); }
+// На них держатся пополнения, снятия и строки комиссий: эмодзи поменять можно, название и удаление — нет
+function keep_(key, name) {
+  const keep = { cats: [FEE_CATEGORY], curs: CURRENCIES }[key] || [];
+  if (keep.indexOf(name) >= 0) throw new Error('Без «' + name + '» не работают пополнения, снятия и комиссии: её можно только поменять эмодзи');
 }
 
-// Название нового регулярного платежа → как оно записано во вкладке; такой уже есть (без учёта регистра) — второй не заводим.
+// Новый пункт (old пустой) или правка пункта old. Возвращает название, как оно записано во вкладке: такой уже есть — второй не заводим
+function saveItem_(key, old, name, emoji) {
+  const L = list_(key);
+  name = String(name || '').trim();
+  name = key === 'curs' ? name.toUpperCase() : cap_(name);
+  emoji = String(emoji || '').trim();
+  if (!name || !L.ok(name)) bad_(L.field);
+  if (emoji.length > 16) bad_('Эмодзи');
+  const all = items_(key), same = all.find(x => norm_(x.name) === norm_(name));
+  if (!old) {
+    if (!same) writeRow_(key, LIST_KEYS, { name, emoji });
+    return same ? same.name : name;
+  }
+  const it = all.find(x => x.name === old);
+  if (!it) throw new Error('«' + old + '» уже нет в списке');
+  if (same && same !== it) throw new Error('«' + same.name + '» уже есть в списке');
+  if (name !== old) {
+    keep_(key, old);
+    const stores = { ops: [readOps_, writeOp_], regular: [readRegular_, writeRegular_], deposits: [readDeposits_, writeDeposit_] };
+    Object.keys(L.refs).forEach(t => stores[t][0]().forEach(o => {
+      const ks = L.refs[t].filter(k => o[k] === old);
+      if (ks.length) { ks.forEach(k => { o[k] = name; }); stores[t][1](o); }
+    }));
+  }
+  writeRow_(key, LIST_KEYS, { row: it.row, name, emoji });
+  return name;
+}
+
+// Старые записи с этим названием остаются как есть
+function removeItem_(key, name) {
+  list_(key);
+  keep_(key, name);
+  const it = items_(key).find(x => x.name === name);
+  if (it) deleteRows_(key, [it.row]);
+}
+
+// Чат-бот: новая категория из диалога → как она записана во вкладке; null — название не годится
+function ensureCategory_(name) {
+  try { return saveItem_('cats', '', name, ''); } catch (e) { return null; }
+}
+
+// Название платежа: с большой буквы, до 60 символов, без повтора другого платежа (регистр не важен); id — сам правимый платёж
+function regularName_(v, id) {
+  const name = cap_(String(v || '').trim());
+  if (!name || name.length > 60) bad_('Название платежа');
+  const same = readRegular_().find(p => Number(p.id) !== Number(id) && norm_(p.name) === norm_(name));
+  if (same) throw new Error('Платёж «' + same.name + '» уже есть');
+  return name;
+}
+
+// Новый регулярный платёж из расхода → название, как оно записано во вкладке; такой уже есть — второй не заводим.
 // Плановая сумма — сумма этого расхода, периодичность — ежемесячно (поменять можно в таблице)
-function ensureRegular_(type, d) {
-  const name = cap_(d.comment);
-  if (type !== TYPE.expense || !name || name.length > 60) bad_('Название платежа');
-  const existing = readRegular_().find(p => norm_(p.name) === norm_(name));
-  if (!existing) addRegular_({ name, cat: d.cat, plan: d.amount, cur: d.cur, period: 'Ежемесячно', day: '' });
-  return existing ? existing.name : name;
+function ensureRegular_(type, d, v) {
+  if (type !== TYPE.expense) bad_('Название платежа');
+  const name = cap_(String(v || '').trim()), existing = readRegular_().find(p => norm_(p.name) === norm_(name));
+  if (existing) return existing.name;
+  addRegular_({ name: regularName_(name, 0), cat: d.cat, plan: d.amount, cur: d.cur, period: 'Ежемесячно', day: '' });
+  return name;
 }
 
 // Залог вернули: статус и дата возврата (сегодня). null — такого залога нет

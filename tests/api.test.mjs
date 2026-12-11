@@ -21,7 +21,7 @@ function initData(user, { token = 'T', authDate = Math.floor(Date.now() / 1000),
   return Object.entries(Object.assign(params, { hash })).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
 }
 const me = initData({ id: 1, first_name: 'Я' });
-const call = (action, data = {}, init = me, v = 2) =>
+const call = (action, data = {}, init = me, v = 3) =>
   JSON.parse(run().doPost({ parameter: {}, postData: { contents: JSON.stringify(Object.assign({ action, v, initData: init }, data)) } }).text);
 const ok = (action, data) => { const r = call(action, data); assert.equal(r.ok, true, action + ': ' + r.error); return r.result; };
 const fail = (action, data, re, msg) => { const r = call(action, data); assert.equal(r.ok, false, msg); assert.match(r.error, re, msg); };
@@ -55,6 +55,8 @@ let st = ok('load');
 const today = st.today, month = today.slice(0, 7);
 assert.match(today, /^\d{4}-\d\d-\d\d$/);
 assert.deepEqual(st.cats[0], { name: 'Продукты', emoji: '🛒' });
+assert.deepEqual(st.curs, [{ name: 'THB', emoji: '🇹🇭' }, { name: 'USD', emoji: '🇺🇸' }, { name: 'RUB', emoji: '🇷🇺' }]);
+assert.deepEqual(st.sources.map(x => x.emoji + ' ' + x.name), ['💳 Карта USD', '💳 Карта RUB', '💳 Карта THB', '💵 Наличные']);
 assert.equal(st.regular.length, 8, 'все ежемесячные платежи — в списке месяца');
 assert.deepEqual(st.recent, []);
 
@@ -125,13 +127,14 @@ ok('deleteOp', { id: tr }); // уже удалена — без ошибки
 st = ok('saveOp', { type: 'Расход', data: good });
 assert.equal(st.id, lastId + 1, 'ID удалённых не переиспользуются');
 
-// ---------- категории ----------
-st = ok('addCategory', { name: '  кофе ' });
+// ---------- новая категория ----------
+st = ok('saveItem', { list: 'cats', name: '  кофе ', emoji: ' ☕ ' });
 assert.equal(st.name, 'Кофе');
-assert.deepEqual(st.cats.at(-1), { name: 'Кофе', emoji: '' });
+assert.deepEqual(st.cats.at(-1), { name: 'Кофе', emoji: '☕' });
 const catCount = st.cats.length;
-assert.equal(ok('addCategory', { name: 'КОФЕ' }).cats.length, catCount, 'существующая не дублируется');
-assert.match(call('addCategory', { name: '/start' }).error, /до 40 символов/);
+assert.equal(ok('saveItem', { list: 'cats', name: 'КОФЕ' }).cats.length, catCount, 'существующая не дублируется');
+fail('saveItem', { list: 'cats', name: '/start' }, /Название категории/);
+fail('saveItem', { list: 'ops', name: 'x' }, /Список/);
 ok('saveOp', { type: 'Расход', data: Object.assign({}, good, { cat: 'Кофе', amount: 80 }) });
 
 // ---------- залоги ----------
@@ -144,7 +147,7 @@ assert.deepEqual([st.deposits[0].status, st.deposits[0].returnedAt], ['Возв�
 
 // ---------- платёж из списка: обычный расход с названием в комментарии ----------
 const rent = st.regular.find(p => p.name === 'Дача');
-assert.deepEqual(rent, { id: 1, name: 'Дача', cat: 'Жильё', cur: 'THB', plan: 0, paid: false });
+assert.deepEqual(rent, { id: 1, name: 'Дача', cat: 'Жильё', cur: 'THB', plan: 0 });
 ok('saveOp', { type: 'Расход', data: { date: today, amount: 12500, cur: rent.cur, source: 'Карта THB', cat: rent.cat, comment: rent.name } });
 
 // ---------- статистика ----------
@@ -160,35 +163,63 @@ assert.deepEqual(s.withdrawals, { count: 1, usd: 966.38, thb: 30000, atm: 300, m
 assert.deepEqual(ok('stats', { month: 'мусор' }).month, month, 'кривой месяц — текущий');
 assert.deepEqual(ok('stats', { month: '2001-01' }).cats, []);
 
-// ---------- регулярные платежи: оплачен ли, новый вместе с расходом, убрать из списка ----------
+// ---------- регулярные платежи: новый вместе с расходом, правка, удаление ----------
 const regs = () => fake.tab('Регулярные платежи').slice(1);
 const R = h => fake.tab('Регулярные платежи')[0].indexOf(h);
 const pay = (comment, extra = {}) => ({ type: 'Расход', data: Object.assign({ date: today, amount: 700, cur: 'THB', source: 'Наличные', cat: 'Связь', comment }, extra) });
-st = ok('load');
-assert.equal(st.regular.find(p => p.name === 'Дача').paid, true, 'оплачен в этом месяце');
-assert.equal(st.regular.find(p => p.name === 'Почта').paid, false);
-// квартальный, оплаченный в прошлом месяце: чат-бот его прячет (regularList_), приложение показывает оплаченным
-regs().find(r => r[R('Название')] === 'Парковка')[R('Периодичность')] = 'Ежеквартально';
-const [py, pm] = month.split('-').map(Number), prev = (pm === 1 ? py - 1 + '-12' : py + '-' + String(pm - 1).padStart(2, '0')) + '-15';
-ok('saveOp', pay('парковка', { date: prev, cat: 'Транспорт' }));
-assert.equal(ok('load').regular.find(p => p.name === 'Парковка').paid, true, 'квартальный — в списке, оплачен');
-
+const opById = id => ops().find(r => r[O('ID')] === id);
 const nOps = ops().length;
-fail('saveOp', Object.assign(pay(' '), { newRegular: true }), /Название платежа/);
+fail('saveOp', Object.assign(pay(''), { newRegular: ' ' }), /Название платежа/);
 assert.deepEqual([ops().length, regs().length], [nOps, 8], 'без названия — ни расхода, ни платежа');
-st = ok('saveOp', Object.assign(pay('интернет'), { newRegular: true }));
+st = ok('saveOp', Object.assign(pay(''), { newRegular: 'интернет' }));
 const net = st.regular.find(p => p.name === 'Интернет');
-assert.deepEqual(net, { id: 9, name: 'Интернет', cat: 'Связь', cur: 'THB', plan: 700, paid: true }, 'новый платёж: плановая сумма — эта, уже оплачен');
+assert.deepEqual(net, { id: 9, name: 'Интернет', cat: 'Связь', cur: 'THB', plan: 700 }, 'новый платёж: плановая сумма — эта');
 assert.equal(regs().find(r => r[R('Название')] === 'Интернет')[R('Периодичность')], 'Ежемесячно');
-assert.equal(col(ops().find(r => r[O('ID')] === st.id), 'Комментарий')[0], 'Интернет');
-st = ok('saveOp', Object.assign(pay('ИНТЕРНЕТ', { amount: 650 }), { newRegular: true }));
+assert.equal(col(opById(st.id), 'Комментарий')[0], 'Интернет', 'без комментария расход подписан названием');
+st = ok('saveOp', Object.assign(pay('за декабрь', { amount: 650 }), { newRegular: 'ИНТЕРНЕТ' }));
 assert.equal(regs().filter(r => /интернет/i.test(r[R('Название')])).length, 1, 'такой уже есть — второй не заводится');
-assert.equal(col(ops().find(r => r[O('ID')] === st.id), 'Комментарий')[0], 'Интернет', 'расход — под названием из списка');
+assert.equal(col(opById(st.id), 'Комментарий')[0], 'За декабрь', 'свой комментарий остаётся');
+
+const regData = extra => Object.assign({ name: 'домашний интернет', amount: '', cur: 'RUB', cat: 'Связь' }, extra);
+st = ok('saveRegular', { id: net.id, data: regData() });
+assert.deepEqual(st.regular.find(p => p.id === net.id), { id: 9, name: 'Домашний интернет', cat: 'Связь', cur: 'RUB', plan: 0 });
+assert.equal(regs().find(r => r[R('ID')] === 9)[R('Периодичность')], 'Ежемесячно', 'периодичность не тронута');
+ok('saveRegular', { id: net.id, data: regData({ name: 'Домашний интернет', amount: 800 }) }); // своё же название — не повтор
+fail('saveRegular', { id: net.id, data: regData({ name: 'дача' }) }, /«Дача» уже есть/);
+fail('saveRegular', { id: net.id, data: regData({ cur: 'XXX' }) }, /Валюта/);
+fail('saveRegular', { id: 999, data: regData() }, /уже нет/);
 
 st = ok('removeRegular', { id: net.id });
-assert.equal(st.regular.some(p => p.name === 'Интернет'), false);
+assert.equal(st.regular.some(p => p.id === net.id), false);
 assert.equal(regs().length, 8, 'строка платежа стёрта');
-assert.equal(ops().filter(r => r[O('Комментарий')] === 'Интернет').length, 2, 'расходы по нему остались');
+assert.equal(ops().length, nOps + 2, 'расходы по нему остались');
 assert.equal(ok('removeRegular', { id: 999 }).regular.length, 8, 'нет такого — ничего не меняется');
+
+// ---------- списки: новая валюта и способ оплаты, переименование переписывает записи, удаление их не трогает ----------
+st = ok('saveItem', { list: 'curs', name: 'eur', emoji: '🇪🇺' });
+assert.deepEqual(st.curs.at(-1), { name: 'EUR', emoji: '🇪🇺' });
+fail('saveItem', { list: 'curs', name: 'euro' }, /Валюта/);
+ok('saveItem', { list: 'sources', name: 'карта EUR' });
+st = ok('saveOp', { type: 'Расход', data: { date: today, amount: 4.5, cur: 'EUR', source: 'Карта EUR', cat: 'Кофе' } });
+const eur = st.id;
+st = ok('saveItem', { list: 'cats', old: 'Кофе', name: 'кафе', emoji: '🍰' });
+assert.deepEqual(st.cats.find(c => c.name === 'Кафе'), { name: 'Кафе', emoji: '🍰' });
+assert.equal(st.cats.some(c => c.name === 'Кофе'), false);
+assert.equal(ops().filter(r => r[O('Категория')] === 'Кафе').length, 2, 'старые записи — под новым названием');
+fail('saveItem', { list: 'cats', old: 'Кафе', name: 'продукты' }, /«Продукты» уже есть/);
+fail('saveItem', { list: 'cats', old: 'Нет такой', name: 'Что-то' }, /уже нет/);
+ok('saveItem', { list: 'curs', old: 'EUR', name: 'gbp' });
+ok('saveItem', { list: 'sources', old: 'Карта EUR', name: 'карта GBP', emoji: '💷' });
+assert.deepEqual(col(opById(eur), 'Валюта', 'Способ оплаты'), ['GBP', 'Карта GBP']);
+assert.deepEqual(ok('load').sources.at(-1), { name: 'Карта GBP', emoji: '💷' });
+// без них не работают пополнения, снятия и комиссии
+fail('saveItem', { list: 'cats', old: 'Комиссии', name: 'Сборы' }, /только поменять эмодзи/);
+fail('removeItem', { list: 'curs', name: 'USD' }, /только поменять эмодзи/);
+assert.equal(ok('saveItem', { list: 'curs', old: 'USD', name: 'USD', emoji: '💲' }).curs[1].emoji, '💲', 'эмодзи — можно');
+st = ok('removeItem', { list: 'cats', name: 'Кафе' });
+assert.equal(st.cats.some(c => c.name === 'Кафе'), false);
+assert.equal(ops().filter(r => r[O('Категория')] === 'Кафе').length, 2, 'записи остались');
+fail('saveOp', { type: 'Расход', data: Object.assign({}, good, { cat: 'Кафе' }) }, /Категория/, 'удалённую уже не выбрать');
+ok('removeItem', { list: 'cats', name: 'Кафе' }); // уже нет — без ошибки
 
 console.log('api: all tests passed (' + month + ')');

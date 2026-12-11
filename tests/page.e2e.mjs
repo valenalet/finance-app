@@ -84,21 +84,55 @@ await page.click('#save');
 await toast(/Записано #11/);
 assert.equal(await page.locator('input[data-k="amount"]').inputValue(), '', 'после записи форма чистая');
 
-// в сумму буквы не попадают; картой в другой валюте — без поля «Списано с карты» и подсказки
+// в сумму буквы не попадают
 await fill('amount', '2a6,6б');
 assert.equal(await page.locator('input[data-k="amount"]').inputValue(), '26,6');
+assert.match(await btn('THB').innerText(), /🇹🇭 THB/, 'эмодзи валюты — из таблицы');
+// картой в другой валюте: поле «Списано» без подсказки внутри и курс
+await fill('amount', '266');
 await btn('Карта USD').click();
-assert.equal(await page.locator('input[data-k="charged"]').count(), 0);
-assert.equal(await calc(), '');
-assert.match(await btn('THB').innerText(), /🇹🇭 THB/, 'флаг у валюты');
+assert.equal(await page.getAttribute('input[data-k="charged"]', 'placeholder'), '', 'Списано с карты появилось, без подсказки');
+await fill('charged', '7,99');
+assert.match(await calc(), /Курс 33,29 THB\/USD/);
+await btn('USD').click();
+assert.equal(await page.locator('input[data-k="charged"]').count(), 0, 'та же валюта — поля нет');
+await btn('THB').click();
+assert.equal(await page.locator('input[data-k="charged"]').inputValue(), '', 'смена валюты стёрла списание');
 
-// новая категория
-await btn('Новая').click();
-await page.fill('#newcat', 'кофе');
-await btn('Добавить').click();
+// новая категория: эмодзи и название
+await page.click('[data-act=add][data-v=cats]');
+await page.fill('input.emoji', '☕');
+await page.fill('#ed-name', 'кофе');
+await page.click('[data-act=saveItem]');
 await toast(/Категория «Кофе» добавлена/);
-assert.equal(await page.locator('.chip.on', { hasText: 'Кофе' }).count(), 1, 'новая категория выбрана');
+assert.equal(await page.locator('.chip.on', { hasText: '☕ Кофе' }).count(), 1, 'новая категория выбрана');
 if (OUT) await shot('2-expense');
+// «Изменить»: переименовать; выбранная остаётся выбранной
+await page.click('[data-act=fix][data-v=cats]');
+await page.locator('.chip[data-act=item]', { hasText: 'Кофе' }).click();
+assert.equal(await page.inputValue('#ed-name'), 'Кофе');
+await page.fill('#ed-name', 'кафе');
+await page.click('[data-act=saveItem]');
+await toast(/Категория «Кафе» сохранена/);
+if (OUT) await shot('2a-fix');
+await page.click('[data-act=fix][data-v=cats]');
+assert.equal(await page.locator('.chip.on', { hasText: '☕ Кафе' }).count(), 1);
+// новая валюта и удаление; THB, USD, RUB не удаляются
+await page.click('[data-act=add][data-v=curs]');
+await page.fill('input.emoji', '🇪🇺');
+await page.fill('#ed-name', 'eur');
+await page.click('[data-act=saveItem]');
+await toast(/Валюта «EUR» добавлена/);
+assert.equal(await page.locator('.chip.on', { hasText: '🇪🇺 EUR' }).count(), 1);
+await page.click('[data-act=fix][data-v=curs]');
+await page.locator('.chip[data-act=item]', { hasText: 'EUR' }).click();
+await page.click('[data-act=delItem]');
+await toast(/Валюта «EUR» удалена/);
+assert.equal(await page.locator('.chip', { hasText: 'EUR' }).count(), 0);
+await page.locator('.chip[data-act=item]', { hasText: 'USD' }).click();
+await page.click('[data-act=delItem]');
+await toast(/только поменять эмодзи/);
+await page.click('[data-act=fix][data-v=curs]');
 
 // пополнение
 await page.locator('.kinds button', { hasText: 'Пополнение' }).click();
@@ -132,36 +166,46 @@ await page.click('#save');
 await toast(/Залог «байк» записан/);
 assert.equal(await page.locator('.item', { hasText: 'Байк' }).count(), 1);
 
-// регулярный платёж: список с отметкой оплаченных; платёж подставляет категорию, валюту, сумму
+// регулярный платёж — заготовка: форма видна сразу, платёж подставляет категорию, валюту, сумму и комментарий
 await page.locator('.kinds button', { hasText: 'Расход' }).click();
 await btn('Регулярный').click();
-assert.equal(await page.locator('#save').count(), 0, 'пока платёж не выбран, сохранять нечего');
-assert.match(await page.locator('.chip', { hasText: 'Дача' }).innerText(), /✓/, 'оплаченный в этом месяце отмечен');
+assert.equal(await page.locator('#save').count(), 1, 'форма — и до выбора платежа');
 await page.locator('.chip', { hasText: 'Вывоз мусора' }).click();
 assert.equal(await page.locator('.chip.on', { hasText: 'RUB' }).count(), 1);
 assert.equal(await page.locator('.chip.on', { hasText: 'ЖКХ' }).count(), 1);
-assert.equal(await page.locator('input[data-k="comment"]').count(), 0, 'комментарий — название платежа, поля нет');
+assert.equal(await page.inputValue('input[data-k="comment"]'), 'Вывоз мусора', 'комментарий — название, его можно поменять');
+await fill('comment', 'вывоз мусора за ноябрь');
 await fill('amount', '3900');
 await btn('Наличные').click();
 await page.click('#save');
 await toast(/Записано #\d+/);
-assert.match(await page.locator('.chip', { hasText: 'Вывоз мусора' }).innerText(), /✓/, 'оплаченный отмечен сразу');
+assert.doesNotMatch(await page.locator('.chip', { hasText: 'Вывоз мусора' }).innerText(), /✓/, 'без отметок «оплачен»');
 // нужного нет — заводится вместе с расходом
-await btn('Новый').click();
-await fill('comment', 'интернет');
+await page.click('[data-act=reg][data-v=new]');
+await fill('name', 'интернет');
 await fill('amount', '700');
 await btn('Наличные').click();
 await btn('Связь').click();
 await page.click('#save');
 await toast(/«Интернет» в регулярных/);
-assert.match(await page.locator('.chip', { hasText: 'Интернет' }).innerText(), /700 THB ✓/);
+assert.match(await page.locator('.chip', { hasText: 'Интернет' }).innerText(), /700 THB/);
 if (OUT) await shot('2b-regular');
+// «Изменить»: поля самого платежа, «Сохранить» и «Удалить»
+await page.click('[data-act=fix][data-v=regular]');
+await page.locator('text=Нажми на платёж').waitFor();
 await page.locator('.chip', { hasText: 'Интернет' }).click();
-await btn('Убрать из регулярных').click();
-await toast(/«Интернет» убран из регулярных/);
+assert.equal(await page.inputValue('input[data-k="name"]'), 'Интернет');
+await fill('amount', '750');
+if (OUT) await shot('2c-regular-fix');
+await page.click('#save');
+await toast(/Платёж «Интернет» сохранён/);
+assert.match(await page.locator('.chip', { hasText: 'Интернет' }).innerText(), /750 THB/);
+await page.locator('.chip', { hasText: 'Интернет' }).click();
+await page.click('[data-act=unreg]');
+await toast(/«Интернет» удалён из регулярных/);
 assert.equal(await page.locator('.chip', { hasText: 'Интернет' }).count(), 0);
+await page.click('[data-act=fix][data-v=regular]');
 await btn('Разовый').click();
-assert.equal(await page.locator('input[data-k="comment"]').count(), 1, 'разовый — с комментарием');
 
 // история: исправить, отменить, удалить
 await page.click('nav button[data-v="hist"]');
@@ -211,7 +255,7 @@ await p2.goto(SITE + '/app/?api=' + encodeURIComponent(STUB + '/exec'));
 await p2.locator('text=Не загрузилось: Открой приложение кнопкой в боте').waitFor({ timeout: 8000 });
 assert.ok(!seen.some(s => s.startsWith('OPTIONS')), 'браузер не слал предварительный запрос');
 assert.ok(seen.some(s => /^POST \/exec text\/plain/.test(s)), 'тело ушло как text/plain');
-assert.match(seen.find(s => s.startsWith('body ')), /"action":"load","v":2,"initData":""/);
+assert.match(seen.find(s => s.startsWith('body ')), /"action":"load","v":3,"initData":""/);
 
 await browser.close();
 site.close(); stub.close();
