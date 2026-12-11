@@ -143,8 +143,10 @@
 
   const chip = (act, v, label, on, k, aria) => `<button class="chip${on ? ' on' : ''}" data-act="${act}" data-v="${esc(v)}"${k ? ` data-k="${k}"` : ''}${aria ? ` aria-label="${aria}"` : ''}>${label}</button>`;
   const shown = v => (v === 0 || v == null ? '' : String(v)); // 0 в необязательном поле — пустое поле
-  const field = (k, label, ph) => `<div><label>${label}</label><input data-k="${k}" inputmode="decimal" autocomplete="off" enterkeyhint="done" value="${esc(shown(S.f[k]))}" placeholder="${ph || ''}"></div>`;
-  const text = (k, label, ph, max) => `<label>${label}</label><input data-k="${k}" autocomplete="off" enterkeyhint="done" value="${esc(S.f[k])}" placeholder="${ph || ''}"${max ? ` maxlength="${max}"` : ''}>`;
+  // ✓ справа в поле, пока в нём печатаешь: прячет клавиатуру — у цифровой клавиатуры iPhone своей «Готово» нет
+  const done = input => `<span class="inp">${input}<button class="done" data-act="done" tabindex="-1" aria-label="Готово">✓</button></span>`;
+  const field = (k, label, ph) => `<div><label>${label}</label>${done(`<input data-k="${k}" inputmode="decimal" autocomplete="off" enterkeyhint="done" value="${esc(shown(S.f[k]))}" placeholder="${ph || ''}">`)}</div>`;
+  const text = (k, label, ph, max) => `<label>${label}</label>` + done(`<input data-k="${k}" autocomplete="off" enterkeyhint="done" value="${esc(S.f[k])}" placeholder="${ph || ''}"${max ? ` maxlength="${max}"` : ''}>`);
   // кнопки списка — одни значки. Режим «Изменить» выключается повторным нажатием на ✎, нажатием на ＋ или сам после «Сохранить»/«Удалить»
   const tools = (key, add) => '<span class="tools">' + add + chip('fix', key, '✎', S.fix === key, '', 'Изменить') + '</span>';
 
@@ -157,7 +159,7 @@
     h += '</div>';
     if (ed) {
       h += `<div class="row" style="margin-top:8px"><input class="emoji" data-e="emoji" autocomplete="off" enterkeyhint="done" maxlength="16" value="${esc(ed.emoji)}" placeholder="😀" aria-label="Эмодзи">` +
-        `<input id="ed-name" data-e="name" autocomplete="off" enterkeyhint="done" value="${esc(ed.name)}" placeholder="${L.ph}"></div>` +
+        done(`<input id="ed-name" data-e="name" autocomplete="off" enterkeyhint="done" value="${esc(ed.name)}" placeholder="${L.ph}">`) + '</div>' +
         `<div class="row" style="margin-top:8px"><button class="btn small" data-act="saveItem">${ed.old ? 'Сохранить' : 'Добавить'}</button>` +
         (ed.old ? '<button class="btn small danger" data-act="delItem">Удалить</button>' : '') + '</div>';
     }
@@ -403,6 +405,7 @@
     },
     month: m => { S.month = m; render(); loadStats(); },
     reload: () => location.reload(),
+    done: () => document.activeElement.blur(),
   };
 
   function render() {

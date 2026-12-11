@@ -58,6 +58,10 @@
   .datepick { position: relative; display: flex; align-items: center; justify-content: center; overflow: hidden; } /* календарь: прозрачное поле даты поверх кнопки */
   .datepick input { position: absolute; inset: 0; min-height: 0; padding: 0; opacity: 0; -webkit-appearance: none; appearance: none; }
   .datepick input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: auto; height: auto; cursor: pointer; } /* Chrome на компьютере открывает календарь только по значку */
+  .inp { position: relative; display: block; flex: 1; min-width: 0; } /* поле с ✓ */
+  .done { display: none; position: absolute; top: 0; right: 0; width: 44px; height: 100%; color: var(--btn); font-size: 20px; }
+  .inp:focus-within .done { display: block; }
+  .inp:focus-within input { padding-right: 44px; }
   input.emoji { flex: none; width: 48px; padding: 10px 0; text-align: center; }
   input.emoji::placeholder { opacity: .35; }
   .kinds { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px; }
@@ -97,7 +101,7 @@
 </nav>
 <div id="toast" hidden></div>
 <!-- Logic.js — тот же файл, что на сервере: курсы и комиссии считаются одинаково. ?v= менять при каждой выкладке, иначе Telegram возьмёт старое из кэша -->
-<script src="../apps-script/Logic.js?v=10"></script>
-<script src="app.js?v=10"></script>
+<script src="../apps-script/Logic.js?v=11"></script>
+<script src="app.js?v=11"></script>
 </body>
 </html>
