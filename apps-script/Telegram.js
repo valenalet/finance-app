@@ -53,13 +53,8 @@ function inline_(rows) {
   return { inline_keyboard: rows.map(r => r.map(([text, data]) => ({ text, callback_data: data }))) };
 }
 
-function menuKeyboard_() {
-  return {
-    keyboard: [[MENU.expense], [MENU.transfer, MENU.withdraw], [MENU.regular, MENU.stats], [MENU.deposits]].map(r => r.map(text => ({ text }))),
-    resize_keyboard: true,
-    is_persistent: true,
-  };
-}
+// Ответы на /start, /help, «отмена» убирают старое меню-клавиатуру из чата: записи теперь в приложении (кнопка «Финансы»)
+const NO_KEYBOARD = { remove_keyboard: true };
 
 // Строки кнопок для шага «Категория» (в inline_ оборачивает askStep_)
 function categoryKeyboard_() {

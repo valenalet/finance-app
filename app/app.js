@@ -143,8 +143,8 @@
 
   const chip = (act, v, label, on, k, aria) => `<button class="chip${on ? ' on' : ''}" data-act="${act}" data-v="${esc(v)}"${k ? ` data-k="${k}"` : ''}${aria ? ` aria-label="${aria}"` : ''}>${label}</button>`;
   const shown = v => (v === 0 || v == null ? '' : String(v)); // 0 в необязательном поле — пустое поле
-  const field = (k, label, ph) => `<div><label>${label}</label><input data-k="${k}" inputmode="decimal" autocomplete="off" value="${esc(shown(S.f[k]))}" placeholder="${ph || ''}"></div>`;
-  const text = (k, label, ph, max) => `<label>${label}</label><input data-k="${k}" autocomplete="off" value="${esc(S.f[k])}" placeholder="${ph || ''}"${max ? ` maxlength="${max}"` : ''}>`;
+  const field = (k, label, ph) => `<div><label>${label}</label><input data-k="${k}" inputmode="decimal" autocomplete="off" enterkeyhint="done" value="${esc(shown(S.f[k]))}" placeholder="${ph || ''}"></div>`;
+  const text = (k, label, ph, max) => `<label>${label}</label><input data-k="${k}" autocomplete="off" enterkeyhint="done" value="${esc(S.f[k])}" placeholder="${ph || ''}"${max ? ` maxlength="${max}"` : ''}>`;
   // кнопки списка — одни значки. Режим «Изменить» выключается повторным нажатием на ✎, нажатием на ＋ или сам после «Сохранить»/«Удалить»
   const tools = (key, add) => '<span class="tools">' + add + chip('fix', key, '✎', S.fix === key, '', 'Изменить') + '</span>';
 
@@ -156,8 +156,8 @@
     if (!bare) h += tools(key, chip('add', key, '＋', !!ed && !ed.old, '', 'Добавить'));
     h += '</div>';
     if (ed) {
-      h += `<div class="row" style="margin-top:8px"><input class="emoji" data-e="emoji" autocomplete="off" maxlength="16" value="${esc(ed.emoji)}" placeholder="😀" aria-label="Эмодзи">` +
-        `<input id="ed-name" data-e="name" autocomplete="off" value="${esc(ed.name)}" placeholder="${L.ph}"></div>` +
+      h += `<div class="row" style="margin-top:8px"><input class="emoji" data-e="emoji" autocomplete="off" enterkeyhint="done" maxlength="16" value="${esc(ed.emoji)}" placeholder="😀" aria-label="Эмодзи">` +
+        `<input id="ed-name" data-e="name" autocomplete="off" enterkeyhint="done" value="${esc(ed.name)}" placeholder="${L.ph}"></div>` +
         `<div class="row" style="margin-top:8px"><button class="btn small" data-act="saveItem">${ed.old ? 'Сохранить' : 'Добавить'}</button>` +
         (ed.old ? '<button class="btn small danger" data-act="delItem">Удалить</button>' : '') + '</div>';
     }
@@ -425,6 +425,13 @@
     S.f[k] = e.target.value;
     refresh();
   });
+  // У цифровой клавиатуры iPhone нет «Готово», а Telegram не показывает над клавиатурой полосу с ним: клавиатура прячется
+  // нажатием мимо полей и кнопок (кнопки и так перерисовывают форму, поле пропадает) и клавишей ввода на текстовой
+  document.addEventListener('pointerdown', e => {
+    const a = document.activeElement;
+    if (a && a.tagName === 'INPUT' && !e.target.closest('input, button')) a.blur();
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.target.blur(); });
   document.addEventListener('change', e => {
     if (e.target.type === 'date') { S.f.date = e.target.value || S.f.date; render(); } // «Очистить» в календаре iPhone — дата прежняя
   });

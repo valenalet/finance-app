@@ -10,7 +10,7 @@
 | Файл | Что внутри | Ключевые функции |
 |---|---|---|
 | `Main.js` | вход: webhook Telegram и API, доступ, lock, дедуп, меню таблицы | `doPost` (с `?s=` — `telegramPost_`, без — `apiPost_`), `webhookSecret_`, `getState_/setState_`, `prop_`/`setProp_`, `today_`, `setup` (ключи, вкладки, `setWebhook` на `WEBAPP_URL?s=секрет`, `setMyCommands` из `COMMANDS`, `setChatMenuButton` — кнопка «Финансы» на `PAGE_URL?api=WEBAPP_URL` в чате владельца), `checkWebhook`, `resetIds` (меню таблицы) |
-| `Telegram.js` | Bot API и клавиатуры | `tg_`, `tgLater_`/`flushTg_`, `send_`, `edit_`, `card_`, `deleteMsg_`, `inline_`, `menuKeyboard_`, `categoryKeyboard_`, `MENU` |
+| `Telegram.js` | Bot API и клавиатуры | `tg_`, `tgLater_`/`flushTg_`, `send_`, `edit_`, `card_`, `deleteMsg_`, `inline_`, `NO_KEYBOARD` (ответы на /start, /help, «отмена» убирают старое меню-клавиатуру), `categoryKeyboard_`, `MENU` |
 | `Sheets.js` | вкладки, чтение/запись строк, константы статусов | `readOps_/writeOp_/addOp_`, `readRegular_/writeRegular_/addRegular_`, `deleteRows_` (удаление строк вкладки), `readDeposits_/writeDeposit_/addDeposit_`, `items_`/`names_` (списки формы: вкладки «Категории», «Валюты», «Чем платил», ключи `LIST_KEYS`), `categories_`, `catEmoji_`/`catLabel_` (эмодзи только для показа), `setupSheets_`, `OP_KEYS`, `REG_KEYS`, `TYPE` |
 | `Logic.js` | чистые функции и константы `SOURCES`, `CURRENCIES` (начальные списки и кнопки чат-бота), без сервисов Google; грузится и страницей | `parseExpense_` (+ `sourceOf_`, `cardCur_`, `convCur_`, `pairRate_`), `cap_`, `canon_`, `parseExchange_`, `parseDate_`, `calcTransfer_`, `calcWithdrawal_`, `cleanRate_`, `regularState_`, `fmt_` |
 | `Api.js` | API приложения и общая запись операций | `apiPost_` (JSON-ответ), `checkInit_` (подпись initData), `apiRun_` (версия `API_VERSION`, лок, действие из `API`), `apiLoad_`, `opView_`, `statsData_`, проверка формы `formData_`/`depositData_` (`inList_` — значение из списка таблицы); списки формы `LISTS`, `saveItem_` (новый пункт или правка; переименование переписывает записи из `refs`), `removeItem_`, `keep_` (THB/USD/RUB и «Комиссии» — только эмодзи); запись: `storeOp_` (новая или правка), `markCancelled_`, `eraseOp_`, `ensureCategory_`, `returnDepositRow_`, `syncFees_`, `expenseFields_`, `exchangeFields_`, `dataFromOp_`, `regularStates_` (все платежи с состоянием в месяце: due/paid/later), `regularList_` (чат-бот: без later), `ensureRegular_` (новый платёж из расхода, `saveOp` с `newRegular` = название), `regularName_`, `saveRegular`/`removeRegular` (правка и удаление заготовки), `FEE` |
@@ -62,7 +62,7 @@
 ## Где менять, если…
 
 - **Новое поле** существующего сценария: `flow_` → `previewText_` → `showOp_` → `dataFromOp_` → `formData_` → `expenseFields_`/`exchangeFields_`.
-- **Новый сценарий:** `MENU` + `menuKeyboard_` (Telegram.js), маршрут в `onMessage_`, `TYPE` (Sheets.js), `flow_`, `saveFlow_`, `showOp_`, `dataFromOp_`.
+- **Новый сценарий:** `MENU` (Telegram.js; меню-клавиатуры в чате больше нет), маршрут в `onMessage_`, `TYPE` (Sheets.js), `flow_`, `saveFlow_`, `showOp_`, `dataFromOp_`.
 - **Парсинг строк:** `Logic.js` (`CURRENCY_WORDS`, `FEE_LABELS`, `tokenize_`) + ключевые слова `KEYWORD` в Bot.js.
 
 ## Команды (из этой папки)

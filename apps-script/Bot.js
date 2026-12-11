@@ -27,7 +27,7 @@ function abort_(st, msgId) {
 
 function copy_(example) { return '<pre><code class="language-скопируй">' + example + '</code></pre>'; }
 
-const START_TEXT = 'Нажми кнопку меню внизу — бот спросит всё по шагам.';
+const START_TEXT = 'Записи, история и статистика — в приложении: кнопка «Финансы» внизу слева.';
 
 function help_() {
   return '💸 Расход\n' + copy_('350 thb рестораны ужин') + '\n\n🔄 Пополнение карты\n' + copy_('перевод 50000 580 ком 300') +
@@ -37,10 +37,10 @@ function help_() {
 function onMessage_(msg) {
   const text = (msg.text || '').trim();
   if (!text) return send_('Понимаю только текст. /help — подсказка.');
-  if (text === '/start') { setState_({}); return send_(START_TEXT, menuKeyboard_(), 'HTML'); }
-  if (text === '/help') { setState_({}); return send_(help_(), menuKeyboard_(), 'HTML'); }
+  if (text === '/start') { setState_({}); return send_(START_TEXT, NO_KEYBOARD, 'HTML'); }
+  if (text === '/help') { setState_({}); return send_(help_(), NO_KEYBOARD, 'HTML'); }
   if (text === '/undo') { setState_({}); return undoLast_(); }
-  if (/^отмена$/i.test(text)) { const st = getState_(); abort_(st, st.msgId || (st.flowState || {}).msgId); return send_('Ок, прервал.', menuKeyboard_()); }
+  if (/^отмена$/i.test(text)) { const st = getState_(); abort_(st, st.msgId || (st.flowState || {}).msgId); return send_('Ок, прервал.', NO_KEYBOARD); }
   // Кнопка меню — пошаговый диалог с пустыми данными: первым вопросом идёт дата
   if (text === MENU.expense) return nextStep_({ mode: 'flow', flow: TYPE.expense, data: {} });
   if (text === MENU.transfer) return nextStep_({ mode: 'flow', flow: TYPE.transfer, data: {} });
@@ -255,7 +255,7 @@ function back_(st) {
 
 function answer_(st, value, isButton) {
   const step = flow_(st.flow).find(s => s.key === st.step);
-  if (!step) { setState_({}); return send_('Диалог устарел — начни заново.', menuKeyboard_()); }
+  if (!step) { setState_({}); return send_('Диалог устарел — начни заново.', NO_KEYBOARD); }
   if (isButton && value === '' && step.optional) st.data[step.key] = step.empty;
   else if (!step.read(st.data, value, isButton)) return askStep_(st, step, 'Не понял. ');
   nextStep_(st);
@@ -263,7 +263,7 @@ function answer_(st, value, isButton) {
 
 function expenseLine_(text) {
   const p = parseExpense_(text, categories_(), today_());
-  if (!p.amount && !p.cat) return send_('Не понял. Шаблоны — /help', menuKeyboard_());
+  if (!p.amount && !p.cat) return send_('Не понял. Шаблоны — /help', NO_KEYBOARD);
   const d = { comment: p.comment, date: p.date || today_() };
   put_(d, 'cur', p.cur);
   put_(d, 'amount', p.amount);

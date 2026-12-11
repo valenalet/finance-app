@@ -126,7 +126,7 @@ const R = h => sheets['Регулярные платежи'].rows[0].indexOf(h);
 const month = new Date().getFullYear() + '-' + pad(new Date().getMonth() + 1);
 const ownDm = '01.' + pad(new Date().getMonth() + 1); // «своя дата» в текущем месяце: запись должна попасть в статистику месяца
 
-assert.match(say('/start'), /^Нажми кнопку меню внизу — бот спросит всё по шагам\.\n\{"keyboard"/, 'без примеров: подсказки — в вопросах сценариев');
+assert.match(say('/start'), /^Записи, история и статистика — в приложении: кнопка «Финансы» внизу слева\.\n\{"remove_keyboard":true\}/, 'старое меню-клавиатура убирается');
 const help = say('/help');
 assert.match(help, /<\/pre>\n\n🔄 Пополнение карты\n<pre><code class="language-скопируй">перевод 50000 580 ком 300<\/code><\/pre>\n\n🏧/, 'пустая строка между примерами');
 assert.doesNotMatch(help, /отмена/i, 'прерывание — кнопкой, а не словом');

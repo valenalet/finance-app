@@ -80,6 +80,15 @@ await btn('Сегодня').click();
 assert.equal(await pick.innerText(), '📅');
 assert.equal(await dateIn.inputValue(), before(today, 3), 'выбрано «Сегодня» — в календаре снова день перед позавчера');
 
+// клавиатура прячется нажатием мимо полей и кнопок и клавишей ввода: у цифровой клавиатуры iPhone нет «Готово»
+const typing = () => page.evaluate(() => document.activeElement.tagName === 'INPUT');
+await page.focus('input[data-k="amount"]');
+await page.locator('label', { hasText: 'Сумма' }).click();
+assert.equal(await typing(), false, 'нажатие мимо полей прячет клавиатуру');
+await page.focus('input[data-k="comment"]');
+await page.keyboard.press('Enter');
+assert.equal(await typing(), false, 'клавиша ввода прячет клавиатуру');
+
 // расход наличными
 await fill('amount', '350');
 await btn('Наличные').click();
