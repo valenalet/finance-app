@@ -63,8 +63,8 @@ assert.equal(await page.locator('#save').isDisabled(), true, 'пустая фо�
 // дата: «Сегодня», «Вчера», позавчера и календарь — на нём день перед позавчера; нажал — выбран он, календарь — любая дата
 const today = await btn('Сегодня').getAttribute('data-v'), dateIn = page.locator('input[type=date]'), pick = page.locator('.datepick');
 const before = (iso, n) => new Date(Date.parse(iso) - n * 864e5).toISOString().slice(0, 10);
-const short = iso => new Date(iso).toLocaleDateString('ru', { day: 'numeric', month: 'short', timeZone: 'UTC' }).replace('.', '');
-assert.equal(await page.locator(`.chip[data-v="${before(today, 2)}"]`).innerText(), short(before(today, 2)), 'третья — позавчера, «9 дек»');
+const short = iso => iso.split('-').reverse().join('.');
+assert.equal(await page.locator(`.chip[data-v="${before(today, 2)}"]`).innerText(), short(before(today, 2)), 'третья — позавчера, «09.12.2026»');
 assert.equal(await pick.innerText(), short(before(today, 3)), 'на календаре — день перед позавчера');
 assert.equal(await dateIn.inputValue(), before(today, 3));
 assert.equal(await page.locator('.datepick.on').count(), 0, 'пока выбрано «Сегодня», календарь не подсвечен');

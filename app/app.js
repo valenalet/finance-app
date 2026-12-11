@@ -164,14 +164,12 @@
     return h;
   }
 
-  // «9 дек»: полное «9 декабря» на четырёх кнопках в ряд не влезает даже на экран 390px
-  const dayName = iso => (iso.slice(0, 4) === S.d.today.slice(0, 4) ? new Date(iso).toLocaleDateString('ru', { day: 'numeric', month: 'short', timeZone: 'UTC' }).replace('.', '') : day(iso));
   // «Сегодня», «Вчера», позавчера и календарь — прозрачное поле даты поверх кнопки. Пока выбрана одна из первых трёх, на нём
   // день перед позавчера: нажатие выбирает его (focusin ниже), а открывшийся календарь — любую другую дату
   function dateRow(label) {
     const t = S.d.today, days = [t, shiftIso_(t, -1), shiftIso_(t, -2)], own = !days.includes(S.f.date), v = own ? S.f.date : shiftIso_(t, -3);
-    return `<label>${label}</label><div class="row dates">` + days.map((d, i) => chip('set', d, i < 2 ? ['Сегодня', 'Вчера'][i] : dayName(d), S.f.date === d, 'date')).join('') +
-      `<div class="chip datepick${own ? ' on' : ''}">${dayName(v)}<input type="date" data-k="date" value="${esc(v)}" aria-label="Календарь"></div></div>`;
+    return `<label>${label}</label><div class="row dates">` + days.map((d, i) => chip('set', d, i < 2 ? ['Сегодня', 'Вчера'][i] : dmy_(d), S.f.date === d, 'date')).join('') +
+      `<div class="chip datepick${own ? ' on' : ''}">${dmy_(v)}<input type="date" data-k="date" value="${esc(v)}" aria-label="Календарь"></div></div>`;
   }
 
   function formHtml() {
