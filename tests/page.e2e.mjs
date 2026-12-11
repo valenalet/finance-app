@@ -81,11 +81,6 @@ assert.equal(await page.locator('input[data-k="charged"]').count(), 0, 'та ж�
 await btn('THB').click();
 assert.equal(await page.locator('input[data-k="charged"]').inputValue(), '', 'смена валюты стёрла списание');
 
-// платёж месяца подставляет категорию, валюту, название
-await page.locator('.chip', { hasText: 'Вывоз мусора' }).click();
-assert.equal(await page.locator('.chip.on', { hasText: 'RUB' }).count(), 1);
-assert.equal(await page.locator('input[data-k="comment"]').inputValue(), 'Вывоз мусора');
-
 // новая категория
 await btn('Новая').click();
 await page.fill('#newcat', 'кофе');
@@ -125,6 +120,37 @@ await fill('amount', '3000');
 await page.click('#save');
 await toast(/Залог «байк» записан/);
 assert.equal(await page.locator('.item', { hasText: 'Байк' }).count(), 1);
+
+// регулярный платёж: список с отметкой оплаченных; платёж подставляет категорию, валюту, сумму
+await page.locator('.kinds button', { hasText: 'Расход' }).click();
+await btn('Регулярный').click();
+assert.equal(await page.locator('#save').count(), 0, 'пока платёж не выбран, сохранять нечего');
+assert.match(await page.locator('.chip', { hasText: 'Дача' }).innerText(), /✓/, 'оплаченный в этом месяце отмечен');
+await page.locator('.chip', { hasText: 'Вывоз мусора' }).click();
+assert.equal(await page.locator('.chip.on', { hasText: 'RUB' }).count(), 1);
+assert.equal(await page.locator('.chip.on', { hasText: 'ЖКХ' }).count(), 1);
+assert.equal(await page.locator('input[data-k="comment"]').count(), 0, 'комментарий — название платежа, поля нет');
+await fill('amount', '3900');
+await btn('Наличные').click();
+await page.click('#save');
+await toast(/Записано #\d+/);
+assert.match(await page.locator('.chip', { hasText: 'Вывоз мусора' }).innerText(), /✓/, 'оплаченный отмечен сразу');
+// нужного нет — заводится вместе с расходом
+await btn('Новый').click();
+await fill('comment', 'интернет');
+await fill('amount', '700');
+await btn('Наличные').click();
+await btn('Связь').click();
+await page.click('#save');
+await toast(/«Интернет» в регулярных/);
+assert.match(await page.locator('.chip', { hasText: 'Интернет' }).innerText(), /700 THB ✓/);
+if (OUT) await shot('2b-regular');
+await page.locator('.chip', { hasText: 'Интернет' }).click();
+await btn('Убрать из регулярных').click();
+await toast(/«Интернет» убран из регулярных/);
+assert.equal(await page.locator('.chip', { hasText: 'Интернет' }).count(), 0);
+await btn('Разовый').click();
+assert.equal(await page.locator('input[data-k="comment"]').count(), 1, 'разовый — с комментарием');
 
 // история: исправить, отменить, удалить
 await page.click('nav button[data-v="hist"]');
@@ -174,7 +200,7 @@ await p2.goto(SITE + '/app/?api=' + encodeURIComponent(STUB + '/exec'));
 await p2.locator('text=Не загрузилось: Открой приложение кнопкой в боте').waitFor({ timeout: 8000 });
 assert.ok(!seen.some(s => s.startsWith('OPTIONS')), 'браузер не слал предварительный запрос');
 assert.ok(seen.some(s => /^POST \/exec text\/plain/.test(s)), 'тело ушло как text/plain');
-assert.match(seen.find(s => s.startsWith('body ')), /"action":"load","v":1,"initData":""/);
+assert.match(seen.find(s => s.startsWith('body ')), /"action":"load","v":2,"initData":""/);
 
 await browser.close();
 site.close(); stub.close();

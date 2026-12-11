@@ -21,7 +21,7 @@ function initData(user, { token = 'T', authDate = Math.floor(Date.now() / 1000),
   return Object.entries(Object.assign(params, { hash })).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
 }
 const me = initData({ id: 1, first_name: 'Я' });
-const call = (action, data = {}, init = me, v = 1) =>
+const call = (action, data = {}, init = me, v = 2) =>
   JSON.parse(run().doPost({ parameter: {}, postData: { contents: JSON.stringify(Object.assign({ action, v, initData: init }, data)) } }).text);
 const ok = (action, data) => { const r = call(action, data); assert.equal(r.ok, true, action + ': ' + r.error); return r.result; };
 const fail = (action, data, re, msg) => { const r = call(action, data); assert.equal(r.ok, false, msg); assert.match(r.error, re, msg); };
@@ -144,7 +144,7 @@ assert.deepEqual([st.deposits[0].status, st.deposits[0].returnedAt], ['Возв�
 
 // ---------- платёж из списка: обычный расход с названием в комментарии ----------
 const rent = st.regular.find(p => p.name === 'Дача');
-assert.deepEqual(rent, { id: 1, name: 'Дача', cat: 'Жильё', cur: 'THB', plan: 0 });
+assert.deepEqual(rent, { id: 1, name: 'Дача', cat: 'Жильё', cur: 'THB', plan: 0, paid: false });
 ok('saveOp', { type: 'Расход', data: { date: today, amount: 12500, cur: rent.cur, source: 'Карта THB', cat: rent.cat, comment: rent.name } });
 
 // ---------- статистика ----------
@@ -159,5 +159,36 @@ assert.equal(s.transfers, null);
 assert.deepEqual(s.withdrawals, { count: 1, usd: 966.38, thb: 30000, atm: 300, markup: 49.88, bank: 9.57 });
 assert.deepEqual(ok('stats', { month: 'мусор' }).month, month, 'кривой месяц — текущий');
 assert.deepEqual(ok('stats', { month: '2001-01' }).cats, []);
+
+// ---------- регулярные платежи: оплачен ли, новый вместе с расходом, убрать из списка ----------
+const regs = () => fake.tab('Регулярные платежи').slice(1);
+const R = h => fake.tab('Регулярные платежи')[0].indexOf(h);
+const pay = (comment, extra = {}) => ({ type: 'Расход', data: Object.assign({ date: today, amount: 700, cur: 'THB', source: 'Наличные', cat: 'Связь', comment }, extra) });
+st = ok('load');
+assert.equal(st.regular.find(p => p.name === 'Дача').paid, true, 'оплачен в этом месяце');
+assert.equal(st.regular.find(p => p.name === 'Почта').paid, false);
+// квартальный, оплаченный в прошлом месяце: чат-бот его прячет (regularList_), приложение показывает оплаченным
+regs().find(r => r[R('Название')] === 'Парковка')[R('Периодичность')] = 'Ежеквартально';
+const [py, pm] = month.split('-').map(Number), prev = (pm === 1 ? py - 1 + '-12' : py + '-' + String(pm - 1).padStart(2, '0')) + '-15';
+ok('saveOp', pay('парковка', { date: prev, cat: 'Транспорт' }));
+assert.equal(ok('load').regular.find(p => p.name === 'Парковка').paid, true, 'квартальный — в списке, оплачен');
+
+const nOps = ops().length;
+fail('saveOp', Object.assign(pay(' '), { newRegular: true }), /Название платежа/);
+assert.deepEqual([ops().length, regs().length], [nOps, 8], 'без названия — ни расхода, ни платежа');
+st = ok('saveOp', Object.assign(pay('интернет'), { newRegular: true }));
+const net = st.regular.find(p => p.name === 'Интернет');
+assert.deepEqual(net, { id: 9, name: 'Интернет', cat: 'Связь', cur: 'THB', plan: 700, paid: true }, 'новый платёж: плановая сумма — эта, уже оплачен');
+assert.equal(regs().find(r => r[R('Название')] === 'Интернет')[R('Периодичность')], 'Ежемесячно');
+assert.equal(col(ops().find(r => r[O('ID')] === st.id), 'Комментарий')[0], 'Интернет');
+st = ok('saveOp', Object.assign(pay('ИНТЕРНЕТ', { amount: 650 }), { newRegular: true }));
+assert.equal(regs().filter(r => /интернет/i.test(r[R('Название')])).length, 1, 'такой уже есть — второй не заводится');
+assert.equal(col(ops().find(r => r[O('ID')] === st.id), 'Комментарий')[0], 'Интернет', 'расход — под названием из списка');
+
+st = ok('removeRegular', { id: net.id });
+assert.equal(st.regular.some(p => p.name === 'Интернет'), false);
+assert.equal(regs().length, 8, 'строка платежа стёрта');
+assert.equal(ops().filter(r => r[O('Комментарий')] === 'Интернет').length, 2, 'расходы по нему остались');
+assert.equal(ok('removeRegular', { id: 999 }).regular.length, 8, 'нет такого — ничего не меняется');
 
 console.log('api: all tests passed (' + month + ')');

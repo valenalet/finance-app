@@ -43,9 +43,9 @@
   input[type=date] { -webkit-appearance: none; appearance: none; min-width: 0; flex: 1; }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  /* платежи месяца — одной строкой с прокруткой вбок, чтобы не отодвигать форму */
-  .chips.scroll { flex-wrap: nowrap; overflow-x: auto; margin: 0 -14px; padding: 0 14px; scrollbar-width: none; }
-  .chips.scroll::-webkit-scrollbar { display: none; }
+  .seg { margin-bottom: 12px; }
+  .seg .chip { flex: 1; }
+  .seg .chip:not(.on) { background: var(--card); } /* вне карточки — как кнопки типов */
   .chip { min-height: 40px; padding: 0 12px; border-radius: 20px; background: var(--field); white-space: nowrap; }
   .chip.on { background: var(--btn); color: var(--btn-text); }
   .chip b { font-weight: 600; }
@@ -85,7 +85,7 @@
 </nav>
 <div id="toast" hidden></div>
 <!-- Logic.js — тот же файл, что на сервере: курсы и комиссии считаются одинаково. ?v= менять при каждой выкладке, иначе Telegram возьмёт старое из кэша -->
-<script src="../apps-script/Logic.js?v=1"></script>
-<script src="app.js?v=1"></script>
+<script src="../apps-script/Logic.js?v=2"></script>
+<script src="app.js?v=2"></script>
 </body>
 </html>

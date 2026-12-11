@@ -2,7 +2,7 @@
 // Страница шлёт POST без ?s= с JSON {action, v, initData, ...}; doPost (Main.js) передаёт его в apiPost_.
 // Отвечаем JSON {ok: true, result} или {ok: false, error}. Ответ ContentService уходит редиректом 302 — браузер проходит его сам.
 
-const API_VERSION = 1; // страница шлёт свой номер; другой — «обнови приложение», чтобы старая страница не записала по-старому
+const API_VERSION = 2; // страница шлёт свой номер; другой — «обнови приложение», чтобы старая страница не записала по-старому
 // Комментарии строк-комиссий: по ним комиссия находится при исправлении операции
 const FEE = { transfer: 'Комиссия за перевод', atm: 'Access fee банкомата', markup: 'Наценка курса банкомата', bank: 'Комиссия банка' };
 const DEPOSIT_CAT = '🔒 Залоги'; // псевдокатегория статистики: залог — расход месяца внесения
@@ -11,8 +11,11 @@ const RECENT = 30; // сколько последних записей отда�
 const API = {
   load: () => apiLoad_(),
   stats: req => statsData_(/^\d{4}-\d\d$/.test(req.month) ? req.month : today_().slice(0, 7)),
+  // newRegular: расход по новому регулярному платежу — платёж заводится тут же, название берётся из комментария
   saveOp: req => {
-    const op = storeOp_(req.type, formData_(req.type, req.data), req.id ? Number(req.id) : null);
+    const d = formData_(req.type, req.data);
+    if (req.newRegular && !req.id) d.comment = ensureRegular_(req.type, d);
+    const op = storeOp_(req.type, d, req.id ? Number(req.id) : null);
     if (!op) throw new Error('Эту запись уже нельзя исправить: она отменена или удалена');
     return Object.assign({ id: op.id }, apiLoad_());
   },
@@ -30,6 +33,8 @@ const API = {
   },
   addDeposit: req => { const x = addDeposit_(depositData_(req.data)); return Object.assign({ id: x.id }, apiLoad_()); },
   returnDeposit: req => { returnDepositRow_(Number(req.id)); return apiLoad_(); },
+  // Строка платежа стирается; расходы, записанные по нему, остаются
+  removeRegular: req => { const p = readRegular_().find(x => Number(x.id) === Number(req.id)); if (p) deleteRows_('regular', [p.row]); return apiLoad_(); },
 };
 
 function apiPost_(e) {
@@ -95,7 +100,7 @@ function apiLoad_() {
   return {
     today,
     cats: catRows_().map(r => ({ name: String(r[0]).trim(), emoji: r[1] ? String(r[1]).trim() : '' })).filter(c => c.name),
-    regular: regularList_(today.slice(0, 7)).map(p => ({ id: p.id, name: p.name, cat: p.cat || 'Прочее', cur: p.cur, plan: Number(p.plan) || 0 })),
+    regular: regularStates_(today.slice(0, 7)).map(p => ({ id: p.id, name: p.name, cat: p.cat || 'Прочее', cur: p.cur, plan: Number(p.plan) || 0, paid: p.state !== 'due' })),
     deposits: readDeposits_().map(x => ({ id: x.id, name: x.name, amount: Number(x.amount), cur: x.cur, status: x.status, date: x.date, returnedAt: x.returnedAt })),
     transferred,
     recent: ops.filter(o => !o.parent).sort((a, b) => b.id - a.id).slice(0, RECENT).map(opView_),
@@ -216,7 +221,7 @@ function markCancelled_(id) {
 
 // Физически стирает операцию и все её строки-комиссии
 function eraseOp_(id) {
-  deleteOpRows_(readOps_().filter(o => o.id === id || o.parent === id).map(o => o.row));
+  deleteRows_('ops', readOps_().filter(o => o.id === id || o.parent === id).map(o => o.row));
 }
 
 // Название новой категории → как оно записано во вкладке (существующая не дублируется); null — название не годится
@@ -226,6 +231,16 @@ function ensureCategory_(name) {
   const existing = categories_().find(c => norm_(c) === norm_(name));
   if (!existing) addCategoryRow_(name);
   return existing || name;
+}
+
+// Название нового регулярного платежа → как оно записано во вкладке; такой уже есть (без учёта регистра) — второй не заводим.
+// Плановая сумма — сумма этого расхода, периодичность — ежемесячно (поменять можно в таблице)
+function ensureRegular_(type, d) {
+  const name = cap_(d.comment);
+  if (type !== TYPE.expense || !name || name.length > 60) bad_('Название платежа');
+  const existing = readRegular_().find(p => norm_(p.name) === norm_(name));
+  if (!existing) addRegular_({ name, cat: d.cat, plan: d.amount, cur: d.cur, period: 'Ежемесячно', day: '' });
+  return existing ? existing.name : name;
 }
 
 // Залог вернули: статус и дата возврата (сегодня). null — такого залога нет
@@ -286,13 +301,16 @@ function dataFromOp_(op) {
   });
 }
 
-// Платежи этого месяца по плановому дню. Неежемесячный платёж появляется, когда с прошлой оплаты прошёл его период
-// (никогда не оплачивался — сразу). Прошлая оплата — по «Операциям»: активный расход с названием платежа в комментарии.
-function regularList_(month) {
+// Все регулярные платежи по плановому дню и их состояние в месяце (regularState_): due — пора платить, paid — оплачен в этом месяце,
+// later — оплачен раньше, а следующая оплата позже (неежемесячный). Оплата — активный расход с названием платежа в комментарии.
+function regularStates_(month) {
   const ops = readOps_().filter(o => o.type === TYPE.expense && o.status === ACTIVE && o.comment);
-  return readRegular_().filter(p => {
+  return readRegular_().map(p => {
     const last = ops.filter(o => norm_(o.comment) === norm_(p.name))
       .reduce((m, o) => (o.date.slice(0, 7) <= month && o.date.slice(0, 7) > m ? o.date.slice(0, 7) : m), '');
-    return regularState_(p.period, last, month) !== 'later';
+    return Object.assign(p, { state: regularState_(p.period, last, month) });
   }).sort((a, b) => (Number(a.day) || 99) - (Number(b.day) || 99));
 }
+
+// Список чат-бота: неежемесячный платёж появляется, когда с прошлой оплаты прошёл его период (никогда не оплачивался — сразу)
+function regularList_(month) { return regularStates_(month).filter(p => p.state !== 'later'); }

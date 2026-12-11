@@ -2,7 +2,7 @@
 
 // Ключ поля ↔ заголовок колонки (по одному индексу). Колонки в таблице ищутся по заголовку, порядок здесь — только для новой таблицы.
 const OP_KEYS = ['id', 'date', 'type', 'cat', 'amount', 'cur', 'source', 'charged', 'got', 'gotCur', 'rate', 'pair', 'comment', 'status', 'parent', 'created'];
-// Регулярные платежи — заготовки; оплачен ли платёж в месяце, бот смотрит по «Операциям» (regularList_)
+// Регулярные платежи — заготовки; оплачен ли платёж в месяце, видно по «Операциям» (regularStates_)
 const REG_KEYS = ['id', 'name', 'cat', 'plan', 'cur', 'period', 'day'];
 const DEP_KEYS = ['id', 'name', 'amount', 'cur', 'status', 'date', 'returnedAt'];
 const SHEETS = {
@@ -25,7 +25,7 @@ const sheets_ = {};
 function sheet_(key) { return sheets_[key] || (sheets_[key] = ss().getSheetByName(SHEETS[key].name)); }
 
 // Читаем все вкладки одним запросом Sheets API (~0,2 с вместо 1,5–2 с через SpreadsheetApp) и держим до конца запуска.
-// Даты приходят числом дней с 30.12.1899 (isoOf_). Записи (writeRow_, addCategoryRow_, deleteOpRows_) сразу правят и этот кэш.
+// Даты приходят числом дней с 30.12.1899 (isoOf_). Записи (writeRow_, addCategoryRow_, deleteRows_) сразу правят и этот кэш.
 let tabs_;
 function tab_(key) {
   if (!tabs_) {
@@ -150,15 +150,15 @@ function addOp_(o) {
 }
 
 // Строки удаляются одним запросом, снизу вверх — чтобы номера оставшихся не сдвигались. Накопленные записи — до удаления.
-function deleteOpRows_(rows) {
+function deleteRows_(key, rows) {
   flushWrites_();
   const id = prop_('SPREADSHEET_ID');
   const sheetId = Sheets.Spreadsheets.get(id, { fields: 'sheets.properties(sheetId,title)' }).sheets
-    .find(s => s.properties.title === SHEETS.ops.name).properties.sheetId;
+    .find(s => s.properties.title === SHEETS[key].name).properties.sheetId;
   rows.sort((a, b) => b - a);
   Sheets.Spreadsheets.batchUpdate({ requests: rows.map(r => ({ deleteDimension: { range: { sheetId, dimension: 'ROWS', startIndex: r - 1, endIndex: r } } })) }, id);
-  rows.forEach(r => tab_('ops').splice(r - 1, 1));
-  ops_ = null;
+  rows.forEach(r => tab_(key).splice(r - 1, 1));
+  if (key === 'ops') ops_ = null;
 }
 
 // Платёж, добавленный вручную без ID, получает его автоматически
@@ -169,6 +169,11 @@ function readRegular_() {
   return list;
 }
 function writeRegular_(p) { writeRow_('regular', REG_KEYS, p); }
+function addRegular_(p) {
+  p.id = readRegular_().reduce((m, x) => Math.max(m, Number(x.id) || 0), 0) + 1;
+  writeRegular_(p);
+  return p;
+}
 
 // Даты залога в коде — 'yyyy-MM-dd', в таблице — даты; пустые или вписанные вручную текстом не трогаем
 function readDeposits_() {
