@@ -60,24 +60,25 @@ await page.locator('.kinds').waitFor();
 if (OUT) await shot('1-form');
 assert.equal(await page.locator('#save').isDisabled(), true, 'пустая форма — «Сохранить» неактивна');
 
-// дата: «Сегодня», «Вчера», позавчера и календарь — на нём день перед позавчера; нажал — выбран он, календарь — любая дата
+// дата: «Сегодня», «Вчера», позавчера и 📅 — в нём день перед позавчера; нажал — выбран он и написан на кнопке, календарь — любая дата
 const today = await btn('Сегодня').getAttribute('data-v'), dateIn = page.locator('input[type=date]'), pick = page.locator('.datepick');
 const before = (iso, n) => new Date(Date.parse(iso) - n * 864e5).toISOString().slice(0, 10);
 const short = iso => iso.split('-').reverse().join('.');
 assert.equal(await page.locator(`.chip[data-v="${before(today, 2)}"]`).innerText(), short(before(today, 2)), 'третья — позавчера, «09.12.2026»');
-assert.equal(await pick.innerText(), short(before(today, 3)), 'на календаре — день перед позавчера');
-assert.equal(await dateIn.inputValue(), before(today, 3));
+assert.equal(await pick.innerText(), '📅');
+assert.equal(await dateIn.inputValue(), before(today, 3), 'в календаре — день перед позавчера');
 assert.equal(await page.locator('.datepick.on').count(), 0, 'пока выбрано «Сегодня», календарь не подсвечен');
 await dateIn.focus();
-assert.equal(await page.locator('.datepick.on').count(), 1, 'нажатие на календарь выбирает его дату');
+assert.equal(await page.locator('.datepick.on').innerText(), short(before(today, 3)), 'нажатие на 📅 выбирает эту дату и пишет её на кнопке');
 assert.equal(await page.locator('.chip.on[data-k=date]').count(), 0);
 await page.locator(`.chip[data-v="${before(today, 2)}"]`).click();
 assert.equal(await page.locator('.chip.on[data-k=date]').innerText(), short(before(today, 2)));
 await dateIn.fill(before(today, 40));
 assert.equal(await dateIn.inputValue(), before(today, 40), 'дата из календаря');
-assert.equal(await page.locator('.datepick.on').count(), 1);
+assert.equal(await page.locator('.datepick.on').innerText(), short(before(today, 40)));
 await btn('Сегодня').click();
-assert.equal(await dateIn.inputValue(), before(today, 3), 'выбрано «Сегодня» — на календаре снова день перед позавчера');
+assert.equal(await pick.innerText(), '📅');
+assert.equal(await dateIn.inputValue(), before(today, 3), 'выбрано «Сегодня» — в календаре снова день перед позавчера');
 
 // расход наличными
 await fill('amount', '350');

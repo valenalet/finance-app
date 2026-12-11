@@ -164,12 +164,12 @@
     return h;
   }
 
-  // «Сегодня», «Вчера», позавчера и календарь — прозрачное поле даты поверх кнопки. Пока выбрана одна из первых трёх, на нём
-  // день перед позавчера: нажатие выбирает его (focusin ниже), а открывшийся календарь — любую другую дату
+  // «Сегодня», «Вчера», позавчера и 📅 — прозрачное поле даты поверх кнопки. В поле день перед позавчера: нажатие выбирает его
+  // и пишет на кнопке (focusin ниже), а открывшийся календарь — любую другую дату
   function dateRow(label) {
     const t = S.d.today, days = [t, shiftIso_(t, -1), shiftIso_(t, -2)], own = !days.includes(S.f.date), v = own ? S.f.date : shiftIso_(t, -3);
     return `<label>${label}</label><div class="row dates">` + days.map((d, i) => chip('set', d, i < 2 ? ['Сегодня', 'Вчера'][i] : dmy_(d), S.f.date === d, 'date')).join('') +
-      `<div class="chip datepick${own ? ' on' : ''}">${dmy_(v)}<input type="date" data-k="date" value="${esc(v)}" aria-label="Календарь"></div></div>`;
+      `<div class="chip datepick${own ? ' on' : ''}">${own ? dmy_(v) : '📅'}<input type="date" data-k="date" value="${esc(v)}" aria-label="Календарь"></div></div>`;
   }
 
   function formHtml() {
@@ -435,6 +435,7 @@
     S.f.date = el.value;
     el.closest('.row').querySelectorAll('.chip.on').forEach(c => c.classList.remove('on'));
     el.parentNode.classList.add('on');
+    el.parentNode.firstChild.nodeValue = dmy_(el.value); // вместо 📅
     refresh();
   });
 
