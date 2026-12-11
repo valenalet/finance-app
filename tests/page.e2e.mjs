@@ -84,16 +84,13 @@ await page.click('#save');
 await toast(/Записано #11/);
 assert.equal(await page.locator('input[data-k="amount"]').inputValue(), '', 'после записи форма чистая');
 
-// картой в другой валюте: поле «Списано» и курс
-await fill('amount', '266');
+// в сумму буквы не попадают; картой в другой валюте — без поля «Списано с карты» и подсказки
+await fill('amount', '2a6,6б');
+assert.equal(await page.locator('input[data-k="amount"]').inputValue(), '26,6');
 await btn('Карта USD').click();
-assert.equal(await page.locator('input[data-k="charged"]').count(), 1, 'Списано с карты появилось');
-await fill('charged', '7,99');
-assert.match(await calc(), /Курс 33,29 THB\/USD/);
-await btn('USD').click();
-assert.equal(await page.locator('input[data-k="charged"]').count(), 0, 'та же валюта — поля нет');
-await btn('THB').click();
-assert.equal(await page.locator('input[data-k="charged"]').inputValue(), '', 'смена валюты стёрла списание');
+assert.equal(await page.locator('input[data-k="charged"]').count(), 0);
+assert.equal(await calc(), '');
+assert.match(await btn('THB').innerText(), /🇹🇭 THB/, 'флаг у валюты');
 
 // новая категория
 await btn('Новая').click();

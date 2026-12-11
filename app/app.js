@@ -10,6 +10,7 @@
   // [тип, подпись, значок]; типы операций — как TYPE в Sheets.js
   const KINDS = [['Расход', 'Расход', '💸'], ['Перевод', 'Пополнение', '🔄'], ['Снятие', 'Снятие', '🏧'], [DEPOSIT, 'Залог', '🔒']];
   const NUMS = ['amount', 'charged', 'rub', 'usd', 'fee', 'thb', 'atm', 'markup', 'op'];
+  const FLAGS = { THB: '🇹🇭', USD: '🇺🇸', RUB: '🇷🇺' };
   // d — ответ load; f — поля формы (ключи как data в formData_); edit — ID исправляемой записи;
   // reg — расход «Регулярный», pick — выбранный в нём платёж: ID или 'new' (заводим новый)
   const S = { tab: 'add', d: null, kind: 'Расход', f: {}, edit: 0, newCat: false, reg: false, pick: 0, month: '', stats: null, busy: false };
@@ -106,10 +107,6 @@
   // Подсказка под формой: курс, комиссии, потери — по мере ввода
   function calcText() {
     const f = S.f, n = k => num(f[k]) || 0;
-    if (S.kind === 'Расход') {
-      const card = convCur_(f), r = card && n('amount') && n('charged') ? pairRate_(n('amount'), f.cur, n('charged'), card) : null;
-      return r ? 'Курс ' + fmt_(r.rate) + ' ' + r.label : '';
-    }
     if (S.kind === 'Перевод') {
       const c = calcTransfer_([n('rub'), n('usd')], { fee: n('fee') }), m = (f.date || S.d.today).slice(0, 7);
       return [c ? 'Курс ' + fmt_(c.rate) + ' RUB/USD' : '',
@@ -132,7 +129,7 @@
   const shown = v => (v === 0 || v == null ? '' : String(v)); // 0 в необязательном поле — пустое поле
   const field = (k, label, ph) => `<div><label>${label}</label><input data-k="${k}" inputmode="decimal" autocomplete="off" value="${esc(shown(S.f[k]))}" placeholder="${ph || ''}"></div>`;
   const text = (k, label, ph, max) => `<label>${label}</label><input data-k="${k}" autocomplete="off" value="${esc(S.f[k])}" placeholder="${ph || ''}"${max ? ` maxlength="${max}"` : ''}>`;
-  const curs = () => '<div class="chips">' + CURRENCIES.map(c => chip('set', c, c, S.f.cur === c, 'cur')).join('') + '</div>';
+  const curs = () => '<div class="chips">' + CURRENCIES.map(c => chip('set', c, (FLAGS[c] ? FLAGS[c] + ' ' : '') + c, S.f.cur === c, 'cur')).join('') + '</div>';
 
   // Третья кнопка — поле даты: пока выбраны «Сегодня» или «Вчера», в нём позавчера. Нажатие выбирает его (focusin ниже),
   // а открывшийся календарь — любую другую дату
@@ -157,25 +154,23 @@
       if (!S.pick) return h; // сначала выбрать платёж
     }
     if (k === 'Расход') {
-      const card = convCur_(f);
       // у платежа из списка комментарий — его название: по нему видно, что платёж оплачен
-      h += '<div class="card">' + (S.pick === 'new' ? text('comment', 'Название платежа', 'например, Интернет', 60) : '') + dateRow('Дата') + field('amount', 'Сумма') + '<div style="margin-top:8px">' + curs() + '</div>' +
+      h += '<div class="card">' + (S.pick === 'new' ? text('comment', 'Название платежа', 'Например, Интернет', 60) : '') + dateRow('Дата') + field('amount', 'Сумма') + '<div style="margin-top:8px">' + curs() + '</div>' +
         '<label>Чем платил</label><div class="chips">' + SOURCES.map(s => chip('set', s, (s === 'Наличные' ? '💵 ' : '💳 ') + s, f.source === s, 'source')).join('') + '</div>' +
-        (card ? field('charged', 'Списано с карты, ' + card, 'если знаешь') : '') +
         '<label>Категория</label><div class="chips">' + d.cats.map(c => chip('set', c.name, esc(emoji(c.name) + c.name), f.cat === c.name, 'cat')).join('') +
         chip('newCat', '', '＋ Новая', S.newCat) + '</div>' +
         (S.newCat ? '<div class="row" style="margin-top:8px"><input id="newcat" autocomplete="off" placeholder="Название категории"><button class="btn small" data-act="addCat">Добавить</button></div>' : '') +
-        (regMode() ? '' : text('comment', 'Комментарий', 'необязательно')) + '</div>';
+        (regMode() ? '' : text('comment', 'Комментарий', 'Необязательно')) + '</div>';
     }
     if (k === 'Перевод') {
       h += '<div class="card">' + dateRow('Дата') + '<div class="grid2">' + field('rub', 'Перевёл, RUB') + field('usd', 'Пришло, USD') + '</div>' +
-        field('fee', 'Комиссия, RUB', '0') + text('comment', 'Комментарий', 'необязательно') + '</div>';
+        field('fee', 'Комиссия, RUB', '0') + text('comment', 'Комментарий', 'Необязательно') + '</div>';
     }
     if (k === 'Снятие') {
       h += '<div class="card">' + dateRow('Дата') + '<div class="grid2">' + field('thb', 'Выдано, THB') + field('atm', 'Access fee, THB', '0') +
-        field('markup', 'Mark-up, %', 'нет') + field('op', 'Total amount, USD', 'нет') + '</div>' +
+        field('markup', 'Mark-up, %', 'Нет') + field('op', 'Total amount, USD', 'Нет') + '</div>' +
         '<div class="hint" style="margin-top:6px">Mark-up и total amount — с чека, если банкомат сам перевёл в USD</div>' +
-        field('usd', 'Списано с карты всего, USD') + text('comment', 'Комментарий', 'необязательно') + '</div>';
+        field('usd', 'Списано с карты всего, USD') + text('comment', 'Комментарий', 'Необязательно') + '</div>';
     }
     if (k === DEPOSIT) {
       const held = d.deposits.filter(x => x.status === 'Внесён');
@@ -184,7 +179,7 @@
           `<div class="hint">${esc(money(x.amount, x.cur) + (x.date ? ' · с ' + day(x.date) : ''))}</div></div>` +
           `<button class="btn small ghost" data-act="returned" data-v="${x.id}">Вернули</button></div>`).join('') + '</div>';
       }
-      h += '<div class="card"><h3>Новый залог</h3>' + text('name', 'За что', 'аренда квартиры') + field('amount', 'Сумма') +
+      h += '<div class="card"><h3>Новый залог</h3>' + text('name', 'За что', 'Аренда квартиры') + field('amount', 'Сумма') +
         '<div style="margin-top:8px">' + curs() + '</div>' + dateRow('Когда внёс') + '</div>';
     }
     h += `<div id="calc" class="calc hint">${calcText()}</div>`;
@@ -354,6 +349,8 @@
   document.addEventListener('input', e => {
     const k = e.target.dataset.k;
     if (!k || e.target.type === 'date') return;
+    // в суммах — только цифры, пробел и разделитель: буквы и прочее стираются сразу
+    if (NUMS.includes(k) && /[^\d\s.,]/.test(e.target.value)) e.target.value = e.target.value.replace(/[^\d\s.,]/g, '');
     S.f[k] = e.target.value;
     refresh();
   });
