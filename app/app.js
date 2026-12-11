@@ -134,10 +134,12 @@
   const text = (k, label, ph, max) => `<label>${label}</label><input data-k="${k}" autocomplete="off" value="${esc(S.f[k])}" placeholder="${ph || ''}"${max ? ` maxlength="${max}"` : ''}>`;
   const curs = () => '<div class="chips">' + CURRENCIES.map(c => chip('set', c, c, S.f.cur === c, 'cur')).join('') + '</div>';
 
+  // Третья кнопка — поле даты: пока выбраны «Сегодня» или «Вчера», в нём позавчера. Нажатие выбирает его (focusin ниже),
+  // а открывшийся календарь — любую другую дату
   function dateRow(label) {
-    const t = S.d.today, y = shiftIso_(t, -1);
+    const t = S.d.today, y = shiftIso_(t, -1), own = S.f.date !== t && S.f.date !== y;
     return `<label>${label}</label><div class="row">${chip('set', t, 'Сегодня', S.f.date === t, 'date')}${chip('set', y, 'Вчера', S.f.date === y, 'date')}` +
-      `<input type="date" data-k="date" value="${esc(S.f.date)}"></div>`;
+      `<input type="date" data-k="date"${own ? ' class="on"' : ''} value="${esc(own ? S.f.date : shiftIso_(t, -2))}"></div>`;
   }
 
   function formHtml() {
@@ -353,6 +355,15 @@
     const k = e.target.dataset.k;
     if (!k || e.target.type === 'date') return;
     S.f[k] = e.target.value;
+    refresh();
+  });
+  // без перерисовки: она закрыла бы календарь, который открылся этим же нажатием
+  document.addEventListener('focusin', e => {
+    const el = e.target;
+    if (el.type !== 'date' || S.f.date === el.value) return;
+    S.f.date = el.value;
+    el.classList.add('on');
+    el.parentNode.querySelectorAll('.chip.on').forEach(c => c.classList.remove('on'));
     refresh();
   });
   document.addEventListener('change', e => {

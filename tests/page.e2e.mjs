@@ -60,6 +60,20 @@ await page.locator('.kinds').waitFor();
 if (OUT) await shot('1-form');
 assert.equal(await page.locator('#save').isDisabled(), true, 'пустая форма — «Сохранить» неактивна');
 
+// дата: третья кнопка — поле с позавчера; нажал — выбрано оно, календарь — любая дата
+const today = await btn('Сегодня').getAttribute('data-v'), dateIn = page.locator('input[type=date]');
+const before = (iso, n) => new Date(Date.parse(iso) - n * 864e5).toISOString().slice(0, 10);
+assert.equal(await dateIn.inputValue(), before(today, 2), 'в поле — позавчера');
+assert.equal(await dateIn.getAttribute('class'), null, 'пока выбрано «Сегодня», поле не подсвечено');
+await dateIn.focus();
+assert.equal(await dateIn.getAttribute('class'), 'on', 'нажатие на поле выбирает позавчера');
+assert.equal(await page.locator('.chip.on', { hasText: 'Сегодня' }).count(), 0);
+await btn('Вчера').click();
+assert.equal(await dateIn.inputValue(), before(today, 2), 'выбрано «Вчера» — в поле снова позавчера');
+await dateIn.fill(before(today, 10));
+assert.equal(await page.locator('input[type=date].on').inputValue(), before(today, 10), 'дата из календаря');
+await btn('Сегодня').click();
+
 // расход наличными
 await fill('amount', '350');
 await btn('Наличные').click();
