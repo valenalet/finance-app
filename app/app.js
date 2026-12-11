@@ -143,7 +143,7 @@
 
   const chip = (act, v, label, on, k, aria) => `<button class="chip${on ? ' on' : ''}" data-act="${act}" data-v="${esc(v)}"${k ? ` data-k="${k}"` : ''}${aria ? ` aria-label="${aria}"` : ''}>${label}</button>`;
   const shown = v => (v === 0 || v == null ? '' : String(v)); // 0 в необязательном поле — пустое поле
-  // ✓ справа в поле, пока в нём печатаешь: прячет клавиатуру — у цифровой клавиатуры iPhone своей «Готово» нет
+  // ✓ справа в поле: прячет клавиатуру, у цифровой клавиатуры iPhone своей «Готово» нет. В неактивном поле ничего не делает
   const done = input => `<span class="inp">${input}<button class="done" data-act="done" tabindex="-1" aria-label="Готово">✓</button></span>`;
   const field = (k, label, ph) => `<div><label>${label}</label>${done(`<input data-k="${k}" inputmode="decimal" autocomplete="off" enterkeyhint="done" value="${esc(shown(S.f[k]))}" placeholder="${ph || ''}">`)}</div>`;
   const text = (k, label, ph, max) => `<label>${label}</label>` + done(`<input data-k="${k}" autocomplete="off" enterkeyhint="done" value="${esc(S.f[k])}" placeholder="${ph || ''}"${max ? ` maxlength="${max}"` : ''}>`);
@@ -435,6 +435,11 @@
     if (a && a.tagName === 'INPUT' && !e.target.closest('input, button')) a.blur();
   });
   document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.target.blur(); });
+  // клавиатура открылась — Telegram сделал окно приложения ниже: поле, где печатаешь, — на середину экрана, а не к самой клавиатуре
+  addEventListener('resize', () => {
+    const a = document.activeElement;
+    if (a.tagName === 'INPUT' && a.type !== 'date') a.scrollIntoView({ block: 'center' });
+  });
   document.addEventListener('change', e => {
     if (e.target.type === 'date') { S.f.date = e.target.value || S.f.date; render(); } // «Очистить» в календаре iPhone — дата прежняя
   });

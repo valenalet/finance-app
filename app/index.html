@@ -58,10 +58,10 @@
   .datepick { position: relative; display: flex; align-items: center; justify-content: center; overflow: hidden; } /* календарь: прозрачное поле даты поверх кнопки */
   .datepick input { position: absolute; inset: 0; min-height: 0; padding: 0; opacity: 0; -webkit-appearance: none; appearance: none; }
   .datepick input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: auto; height: auto; cursor: pointer; } /* Chrome на компьютере открывает календарь только по значку */
-  .inp { position: relative; display: block; flex: 1; min-width: 0; } /* поле с ✓ */
-  .done { display: none; position: absolute; top: 0; right: 0; width: 44px; height: 100%; color: var(--btn); font-size: 20px; }
-  .inp:focus-within .done { display: block; }
-  .inp:focus-within input { padding-right: 44px; }
+  .inp { position: relative; display: block; flex: 1; min-width: 0; } /* поле с ✓: серая, пока поле не активно, синяя — прячет клавиатуру */
+  .inp input { padding-right: 44px; }
+  .done { position: absolute; top: 0; right: 0; width: 44px; height: 100%; color: var(--hint); opacity: .5; font-size: 20px; }
+  .inp:focus-within .done { color: var(--btn); opacity: 1; }
   input.emoji { flex: none; width: 48px; padding: 10px 0; text-align: center; }
   input.emoji::placeholder { opacity: .35; }
   .kinds { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px; }
@@ -88,6 +88,10 @@
   nav button { flex: 1; min-height: 56px; display: grid; justify-items: center; align-content: center; gap: 2px; color: var(--hint); font-size: 12px; line-height: 14px; }
   nav button span { font-size: 20px; line-height: 22px; }
   nav button.on { color: var(--btn); }
+  /* Telegram поднимает приложение над клавиатурой: меню закрыло бы поле. Возвращается с задержкой — иначе нажатие на кнопку
+     у нижнего края, снявшее фокус с поля, попало бы в появившееся меню */
+  nav { transition: visibility 0s .3s; }
+  body:has(input:focus:not([type=date])) nav { visibility: hidden; transition: none; }
   #toast { position: fixed; left: 12px; right: 12px; bottom: calc(68px + env(safe-area-inset-bottom)); z-index: 3; padding: 12px 14px; border-radius: 12px; background: rgba(30, 30, 30, .92); color: #fff; text-align: center; }
   #toast.err { background: var(--danger); }
 </style>
@@ -101,7 +105,7 @@
 </nav>
 <div id="toast" hidden></div>
 <!-- Logic.js — тот же файл, что на сервере: курсы и комиссии считаются одинаково. ?v= менять при каждой выкладке, иначе Telegram возьмёт старое из кэша -->
-<script src="../apps-script/Logic.js?v=11"></script>
-<script src="app.js?v=11"></script>
+<script src="../apps-script/Logic.js?v=12"></script>
+<script src="app.js?v=12"></script>
 </body>
 </html>

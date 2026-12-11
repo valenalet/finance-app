@@ -82,11 +82,14 @@ assert.equal(await dateIn.inputValue(), before(today, 3), 'выбрано «Се
 
 // клавиатура прячется нажатием мимо полей и кнопок и клавишей ввода: у цифровой клавиатуры iPhone нет «Готово»
 const typing = () => page.evaluate(() => document.activeElement.tagName === 'INPUT');
+const amountDone = page.locator('input[data-k="amount"] + .done');
+await amountDone.click();
+assert.equal(await typing(), false, '✓ видна всегда, в неактивном поле ничего не делает');
 await page.focus('input[data-k="amount"]');
-assert.equal(await page.locator('.done:visible').count(), 1, '✓ — только в поле, где печатаешь');
-await page.locator('.done:visible').click();
+assert.equal(await page.locator('nav').isVisible(), false, 'пока печатаешь, нижнего меню нет');
+await amountDone.click();
 assert.equal(await typing(), false, '✓ прячет клавиатуру');
-assert.equal(await page.locator('.done:visible').count(), 0);
+await page.locator('nav').waitFor(); // меню возвращается с задержкой
 await page.focus('input[data-k="amount"]');
 await page.locator('label', { hasText: 'Сумма' }).click();
 assert.equal(await typing(), false, 'нажатие мимо полей прячет клавиатуру');
