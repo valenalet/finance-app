@@ -92,12 +92,11 @@
      у нижнего края, снявшее фокус с поля, попало бы в появившееся меню */
   nav { transition: visibility 0s .3s; }
   body:has(input:focus:not([type=date])) nav { visibility: hidden; transition: none; }
-  /* Экран загрузки (как в padel-bot): мешок прыгает, тень под ним сжимается. Клики проходят насквозь — в статистике месяцы листаются и во время загрузки */
+  /* Экран загрузки (как в padel-bot): мешок крутится над тенью. Клики проходят насквозь — в статистике месяцы листаются и во время загрузки */
   .boot { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 8px; color: var(--hint); font-size: 13px; line-height: 18px; pointer-events: none; }
-  .boot .bag { font-size: 44px; line-height: 1; font-style: normal; animation: bounce .6s cubic-bezier(.4, 0, .6, 1) infinite alternate; }
-  .boot .shadow { width: 34px; height: 6px; margin-bottom: 8px; border-radius: 50%; background: var(--line); animation: squash .6s cubic-bezier(.4, 0, .6, 1) infinite alternate; }
-  @keyframes bounce { from { transform: translateY(-40px); } to { transform: none; } }
-  @keyframes squash { from { transform: scaleX(.45); opacity: .5; } to { transform: none; opacity: 1; } }
+  .boot .bag { font-size: 44px; line-height: 1; font-style: normal; animation: spin 1.2s linear infinite; }
+  .boot .shadow { width: 34px; height: 6px; margin-bottom: 8px; border-radius: 50%; background: var(--line); }
+  @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .boot * { animation: none; } }
   #toast { position: fixed; left: 12px; right: 12px; bottom: calc(68px + env(safe-area-inset-bottom)); z-index: 3; padding: 12px 14px; border-radius: 12px; background: rgba(30, 30, 30, .92); color: #fff; text-align: center; }
   #toast.err { background: var(--danger); }
