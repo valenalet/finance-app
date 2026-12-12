@@ -97,7 +97,11 @@
   .boot .bag { font-size: 44px; line-height: 1; font-style: normal; animation: spin 1.2s linear infinite; }
   .boot .shadow { width: 34px; height: 6px; margin-bottom: 8px; border-radius: 50%; background: var(--line); }
   @keyframes spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .boot * { animation: none; } }
+  .datepick:has(:disabled) { opacity: .45; }
+  /* Открыто с данными прошлого запуска (app.js, start): сверху бежит полоска, пока сервер отдаёт свежие */
+  body.stale::before { content: ''; position: fixed; top: 0; left: 0; z-index: 3; width: 30%; height: 2px; background: var(--btn); animation: slide 1s ease-in-out infinite; }
+  @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+  @media (prefers-reduced-motion: reduce) { .boot *, body.stale::before { animation: none; } }
   #toast { position: fixed; left: 12px; right: 12px; bottom: calc(68px + env(safe-area-inset-bottom)); z-index: 3; padding: 12px 14px; border-radius: 12px; background: rgba(30, 30, 30, .92); color: #fff; text-align: center; }
   #toast.err { background: var(--danger); }
 </style>
@@ -111,7 +115,7 @@
 </nav>
 <div id="toast" hidden></div>
 <!-- Logic.js — тот же файл, что на сервере: курсы и комиссии считаются одинаково. ?v= менять при каждой выкладке, иначе Telegram возьмёт старое из кэша -->
-<script src="../apps-script/Logic.js?v=13"></script>
-<script src="app.js?v=13"></script>
+<script src="../apps-script/Logic.js?v=14"></script>
+<script src="app.js?v=14"></script>
 </body>
 </html>

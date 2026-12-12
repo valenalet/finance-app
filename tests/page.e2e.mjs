@@ -19,7 +19,9 @@ const site = http.createServer((q, r) => {
   fs.createReadStream(f).pipe(r);
 });
 // Как Apps Script: POST /exec → 302 на GET /echo с JSON. Предварительный OPTIONS не обслуживаем — если браузер его пошлёт, запрос упадёт
+// reply — ответ на любой запрос, wait — задержка ответа, мс
 const seen = [];
+let reply = { ok: false, error: 'Открой приложение кнопкой в боте' }, wait = 0;
 const stub = http.createServer((q, r) => {
   seen.push(q.method + ' ' + q.url + ' ' + (q.headers['content-type'] || ''));
   if (q.method === 'POST' && q.url.startsWith('/exec')) {
@@ -29,7 +31,8 @@ const stub = http.createServer((q, r) => {
   }
   if (q.method === 'GET' && q.url === '/echo') {
     r.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
-    return r.end(JSON.stringify({ ok: false, error: 'Открой приложение кнопкой в боте' }));
+    const body = JSON.stringify(reply);
+    return setTimeout(() => r.end(body), wait);
   }
   r.writeHead(405); r.end();
 });
@@ -291,6 +294,42 @@ await p2.locator('text=Не загрузилось: Открой приложе�
 assert.ok(!seen.some(s => s.startsWith('OPTIONS')), 'браузер не слал предварительный запрос');
 assert.ok(seen.some(s => /^POST \/exec text\/plain/.test(s)), 'тело ушло как text/plain');
 assert.match(seen.find(s => s.startsWith('body ')), /"action":"load","v":3,"initData":""/);
+
+// данные прошлого запуска: форма сразу, дата и «Сохранить» неактивны, пока сервер не ответил; печатать можно, ввод не сбивается
+const LOAD = await page.evaluate(() => MockApi({ action: 'load', v: 3 }));
+const stale = () => p2.locator('body.stale').count();
+reply = { ok: true, result: LOAD };
+await p2.reload();
+await p2.locator('.kinds').waitFor();
+assert.equal(await stale(), 0, 'первый запуск — без кэша, сразу с сервера');
+wait = 2500;
+await p2.reload();
+await p2.locator('.kinds').waitFor();
+assert.equal(await stale(), 1, 'форма из кэша, сервер ещё не ответил');
+assert.ok(await p2.locator('.dates button').first().isDisabled() && await p2.locator('.datepick input').isDisabled(), 'дата неактивна');
+await btn('Наличные', p2).click();
+await p2.locator('button[data-k="cat"]').first().click();
+await p2.click('input[data-k="amount"]');
+await p2.keyboard.type('150');
+assert.equal(await p2.locator('#save').isDisabled(), true, 'форма заполнена, но «Сохранить» ждёт сервер');
+if (OUT) await p2.screenshot({ path: path.join(OUT, 'finance-7-stale.png') });
+await p2.locator('body:not(.stale)').waitFor();
+assert.equal(await p2.evaluate(() => document.activeElement.dataset.k), 'amount', 'ответ сервера не закрыл ввод');
+assert.equal(await p2.locator('#save').isDisabled(), false, '«Сохранить» ожила');
+assert.equal(await p2.locator('.dates button').first().isDisabled(), false, 'дата ожила');
+// с прошлого запуска наступил новый день — «Сегодня» сдвигается на него
+const next = new Date(Date.parse(LOAD.today + 'T00:00:00Z') + 864e5).toISOString().slice(0, 10);
+reply = { ok: true, result: Object.assign({}, LOAD, { today: next }) };
+await p2.reload();
+await p2.locator('body.stale').waitFor();
+await p2.locator('body:not(.stale)').waitFor();
+assert.equal(await p2.locator('.dates .chip.on').getAttribute('data-v'), next);
+// сервер отказал — прошлые данные не показываем и забываем
+reply = { ok: false, error: 'Нет доступа' };
+await p2.reload();
+await p2.locator('text=Не загрузилось: Нет доступа').waitFor();
+assert.equal(await p2.locator('nav').isHidden(), true);
+assert.equal(await p2.evaluate(() => localStorage.length), 0, 'кэш стёрт');
 
 await browser.close();
 site.close(); stub.close();

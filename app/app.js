@@ -19,7 +19,8 @@
   // d — ответ load; f — поля формы (ключи как data в formData_); edit — ID исправляемой записи;
   // reg — расход «Регулярный», pick — выбранный в нём платёж: ID или 'new' (заводим новый);
   // fix — список в режиме «Изменить» (ключ LISTS или 'regular'); ed — открытый редактор пункта { key, old, name, emoji }, old пустой — новый
-  const S = { tab: 'add', d: null, kind: 'Расход', f: {}, edit: 0, ed: null, fix: '', reg: false, pick: 0, month: '', stats: null, busy: false };
+  // stale — на экране данные прошлого запуска, свежие ещё идут с сервера (start)
+  const S = { tab: 'add', d: null, kind: 'Расход', f: {}, edit: 0, ed: null, fix: '', reg: false, pick: 0, month: '', stats: null, busy: false, stale: false };
   const $app = document.getElementById('app');
   const BOOT = $app.innerHTML; // экран загрузки из index.html — он же в статистике, пока считается месяц
 
@@ -41,6 +42,13 @@
 
   /* ---------- сервер ---------- */
 
+  // Последний ответ load на этом телефоне — с ним приложение открывается сразу. Только с настоящим сервером; в ключе версия API и Telegram ID
+  const CACHE = API ? 'finance-' + V + '-' + (tg?.initDataUnsafe?.user?.id ?? '') : '';
+  const cached = () => { try { return CACHE && JSON.parse(localStorage.getItem(CACHE)); } catch (e) { return null; } };
+  const keep = d => { try { if (CACHE) d ? localStorage.setItem(CACHE, JSON.stringify(d)) : localStorage.removeItem(CACHE); } catch (e) { /* хранилище закрыто или полно — без кэша */ } };
+  // Пока данные прошлого запуска: дата и всё, что пишет в таблицу, неактивны — их «Сегодня» могло быть вчерашним
+  const STALE = '[data-k=date], #save, [data-act=unreg], [data-act=saveItem], [data-act=delItem], [data-act=cancelOp], [data-act=del], [data-act=returned]';
+
   async function api(action, data) {
     const req = Object.assign({ action, v: V }, data);
     if (!API) return window.MockApi(req);
@@ -56,12 +64,12 @@
         if (read && i < 2) { await new Promise(ok => setTimeout(ok, 1000 * 2 ** i)); continue; }
         throw new Error(read ? 'Сервер Google не ответил' : 'Сервер Google не ответил. Проверь «Историю», прежде чем повторять');
       }
-      if (!j.ok) throw new Error(j.error);
+      if (!j.ok) throw Object.assign(new Error(j.error), { server: true });
       return j.result;
     }
   }
 
-  function setData(d) { S.d = d; S.stats = null; } // после записи статистика устарела
+  function setData(d) { S.d = d; S.stats = null; keep(d); } // после записи статистика устарела
 
   let toastTimer;
   function toast(msg, err) {
@@ -235,7 +243,7 @@
   function refresh() {
     const calc = document.getElementById('calc'), save = document.getElementById('save');
     if (calc) calc.innerHTML = calcText();
-    if (save) save.disabled = S.busy || !complete();
+    if (save) save.disabled = S.busy || S.stale || !complete();
   }
 
   async function save() {
@@ -413,6 +421,7 @@
     document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === S.tab));
     $app.innerHTML = S.tab === 'add' ? formHtml() : S.tab === 'hist' ? histHtml() : statsHtml();
     if (S.busy) $app.querySelectorAll('button').forEach(b => (b.disabled = true));
+    else if (S.stale) $app.querySelectorAll(STALE).forEach(b => (b.disabled = true));
   }
 
   document.addEventListener('click', e => {
@@ -466,12 +475,43 @@
       tg.onEvent('themeChanged', scheme);
     }
     if (!API) await loadScript('mock.js');
-    setData(await api('load'));
-    S.month = S.d.today.slice(0, 7);
+    const fresh = api('load'), old = cached();
+    if (old) {
+      S.stale = true;
+      document.body.classList.add('stale'); // полоска сверху, пока идут свежие
+      show(old);
+    }
+    let d;
+    try {
+      d = await fresh;
+    } catch (e) {
+      if (!old || e.server) { keep(null); throw e; } // сервер отказал (нет доступа, приложение обновилось) — прошлые данные не показываем
+      return toast('Нет связи: на экране данные прошлого запуска, записать пока нельзя. Открой приложение заново', true);
+    } finally {
+      document.body.classList.remove('stale');
+    }
+    if (!old) return show(d);
+    const was = S.d.today;
+    Object.assign(S, { d, stale: false });
+    keep(d);
+    if (!S.edit && S.f.date === was) S.f.date = d.today; // дату за это время поменять не могли: ставим настоящее «Сегодня»
+    if (S.month === was.slice(0, 7)) S.month = d.today.slice(0, 7);
+    // печатают в поле — не перерисовываем, иначе закроется клавиатура: оживляем кнопки, свежие списки покажет следующее нажатие
+    if (d.today === was && document.activeElement.tagName === 'INPUT') { $app.querySelectorAll(STALE).forEach(b => (b.disabled = false)); refresh(); }
+    else render();
+    if (S.tab === 'stats') loadStats();
+  }
+
+  function show(d) {
+    setData(d);
+    S.month = d.today.slice(0, 7);
     blank();
     document.querySelector('nav').hidden = false;
     render();
   }
 
-  start().catch(e => ($app.innerHTML = `<div class="card">Не загрузилось: ${esc(e.message || e)}<br><br><button class="btn" data-act="reload">Повторить</button></div>`));
+  start().catch(e => {
+    document.querySelector('nav').hidden = true; // могла быть видна с данными прошлого запуска
+    $app.innerHTML = `<div class="card">Не загрузилось: ${esc(e.message || e)}<br><br><button class="btn" data-act="reload">Повторить</button></div>`;
+  });
 })();
