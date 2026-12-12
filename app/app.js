@@ -21,6 +21,7 @@
   // fix — список в режиме «Изменить» (ключ LISTS или 'regular'); ed — открытый редактор пункта { key, old, name, emoji }, old пустой — новый
   const S = { tab: 'add', d: null, kind: 'Расход', f: {}, edit: 0, ed: null, fix: '', reg: false, pick: 0, month: '', stats: null, busy: false };
   const $app = document.getElementById('app');
+  const BOOT = $app.innerHTML; // экран загрузки из index.html — он же в статистике, пока считается месяц
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   // «1 234,5» → 1234.5; пусто → 0; не число → NaN
@@ -290,7 +291,7 @@
     let h = `<div class="row month"><button data-act="month" data-v="${shiftMonth_(m, -1)}" aria-label="Предыдущий месяц">◀</button>` +
       `<h2 class="grow">${monthTitle_(m)}</h2><button data-act="month" data-v="${shiftMonth_(m, 1)}" aria-label="Следующий месяц"` +
       `${m < S.d.today.slice(0, 7) ? '' : ' disabled'}>▶</button></div>`;
-    if (!s) return h + '<div class="card hint">Загружаю…</div>';
+    if (!s) return h + BOOT;
     const line = (a, b) => `<div class="item"><div class="grow">${a}</div><div class="sum">${b}</div></div>`;
     const many = mp => sums(mp).map(esc).join('<br>');
     h += '<div class="card"><h3>Расходы</h3>' + (s.cats.length
