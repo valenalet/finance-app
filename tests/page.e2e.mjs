@@ -57,9 +57,28 @@ const toast = async re => {
 const btn = (text, scope = page) => scope.locator('button', { hasText: text }).first();
 const fill = (k, v) => page.fill(`input[data-k="${k}"]`, String(v));
 const calc = () => page.locator('#calc').innerText();
+const enter = (name, p = page) => p.locator('.kinds button', { hasText: name }).click(); // раздел с главной
+const go = async name => { await page.click('[aria-label="На главную"]'); await enter(name); }; // из раздела в раздел — через главную
 
 await page.goto(SITE + '/app/');
 await page.locator('.kinds').waitFor();
+// главная: четыре раздела и нижнее меню; в разделе кнопок разделов нет
+assert.deepEqual(await page.locator('.kinds button').evaluateAll(a => a.map(b => b.lastChild.textContent)), ['Расход', 'Пополнение', 'Снятие', 'Залог']);
+assert.equal(await page.locator('nav button').count(), 3);
+assert.equal(await page.locator('#save').count(), 0, 'на главной формы нет');
+if (OUT) await shot('0-home');
+await enter('Расход');
+assert.equal(await page.locator('.kinds').count(), 0, 'в разделе других разделов не видно');
+assert.match(await page.locator('h2').innerText(), /Расход/);
+// начатая форма переживает поход в «Историю»; повторное нажатие на «Запись» — главная
+await fill('amount', '5');
+await page.keyboard.press('Enter'); // пока печатаешь, меню скрыто
+await page.click('nav button[data-v="hist"]');
+await page.click('nav button[data-v="add"]');
+assert.equal(await page.inputValue('input[data-k="amount"]'), '5');
+await page.click('nav button[data-v="add"]');
+await enter('Расход');
+assert.equal(await page.inputValue('input[data-k="amount"]'), '', 'с главной — чистая форма');
 if (OUT) await shot('1-form');
 assert.equal(await page.locator('#save').isDisabled(), true, 'пустая форма — «Сохранить» неактивна');
 
@@ -166,7 +185,7 @@ await page.click('[data-act=fix][data-v=curs]');
 assert.equal(await page.locator('.fixing').count(), 0, 'повторное нажатие на ✎ выключает режим');
 
 // пополнение
-await page.locator('.kinds button', { hasText: 'Пополнение' }).click();
+await go('Пополнение');
 await fill('rub', '50 000');
 await fill('usd', '580');
 await fill('fee', '300');
@@ -176,7 +195,7 @@ await page.click('#save');
 await toast(/Записано #12/);
 
 // снятие
-await page.locator('.kinds button', { hasText: 'Снятие' }).click();
+await go('Снятие');
 await fill('thb', '30000'); await fill('atm', '250'); await fill('markup', '5,5'); await fill('op', '956.81'); await fill('usd', '966.38');
 const c = await calc();
 assert.match(c, /Эффективный курс 31,04/);
@@ -187,7 +206,7 @@ await page.click('#save');
 await toast(/Записано #14/);
 
 // залог: вернуть и записать новый
-await page.locator('.kinds button', { hasText: 'Залог' }).click();
+await go('Залог');
 await btn('Вернули').click();
 await toast(/Залог «Аренда квартиры» возвращён/);
 assert.equal(await page.locator('button', { hasText: 'Вернули' }).count(), 0);
@@ -198,7 +217,7 @@ await toast(/Залог «байк» записан/);
 assert.equal(await page.locator('.item', { hasText: 'Байк' }).count(), 1);
 
 // регулярный платёж — заготовка: форма видна сразу, платёж подставляет категорию, валюту, сумму и комментарий
-await page.locator('.kinds button', { hasText: 'Расход' }).click();
+await go('Расход');
 await btn('Регулярный').click();
 assert.equal(await page.locator('#save').count(), 1, 'форма — и до выбора платежа');
 await page.locator('.chip', { hasText: 'Вывоз мусора' }).click();
@@ -284,6 +303,7 @@ assert.equal(await page.locator('[aria-label="Следующий месяц"]').
 // тёмная тема
 await page.emulateMedia({ colorScheme: 'dark' });
 await page.click('nav button[data-v="add"]');
+assert.equal(await page.locator('.kinds').count(), 1, 'после исправления «Запись» открывает главную');
 if (OUT) await shot('6-dark');
 
 // настоящая ветка fetch: без предварительного запроса, через 302, ошибка сервера показана
@@ -305,7 +325,8 @@ assert.equal(await stale(), 0, 'первый запуск — без кэша, �
 wait = 2500;
 await p2.reload();
 await p2.locator('.kinds').waitFor();
-assert.equal(await stale(), 1, 'форма из кэша, сервер ещё не ответил');
+assert.equal(await stale(), 1, 'главная из кэша, сервер ещё не ответил');
+await enter('Расход', p2);
 assert.ok(await p2.locator('.dates button').first().isDisabled() && await p2.locator('.datepick input').isDisabled(), 'дата неактивна');
 await btn('Наличные', p2).click();
 await p2.locator('button[data-k="cat"]').first().click();
@@ -322,6 +343,7 @@ const next = new Date(Date.parse(LOAD.today + 'T00:00:00Z') + 864e5).toISOString
 reply = { ok: true, result: Object.assign({}, LOAD, { today: next }) };
 await p2.reload();
 await p2.locator('body.stale').waitFor();
+await enter('Расход', p2);
 await p2.locator('body:not(.stale)').waitFor();
 assert.equal(await p2.locator('.dates .chip.on').getAttribute('data-v'), next);
 // сервер отказал — прошлые данные не показываем и забываем

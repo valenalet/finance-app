@@ -1,4 +1,4 @@
-// Страница «Финансы» в Telegram: форма записи, история, статистика.
+// Страница «Финансы» в Telegram: главная с разделами, форма записи, история, статистика.
 // Таблицу читает и пишет Apps Script (apps-script/Api.js); курсы и комиссии для подсказок считает apps-script/Logic.js.
 // Без ?api= страница работает на подделках из mock.js
 (() => {
@@ -16,11 +16,11 @@
     curs: { k: 'cur', ph: 'Например, EUR', what: ['Валюта', 'а'] },
     sources: { k: 'source', ph: 'Например, Карта EUR', what: ['Способ оплаты', ''] },
   };
-  // d — ответ load; f — поля формы (ключи как data в formData_); edit — ID исправляемой записи;
+  // kind — раздел (тип из KINDS), пустой — главная; d — ответ load; f — поля формы (ключи как data в formData_); edit — ID исправляемой записи;
   // reg — расход «Регулярный», pick — выбранный в нём платёж: ID или 'new' (заводим новый);
   // fix — список в режиме «Изменить» (ключ LISTS или 'regular'); ed — открытый редактор пункта { key, old, name, emoji }, old пустой — новый
   // stale — на экране данные прошлого запуска, свежие ещё идут с сервера (start)
-  const S = { tab: 'add', d: null, kind: 'Расход', f: {}, edit: 0, ed: null, fix: '', reg: false, pick: 0, month: '', stats: null, busy: false, stale: false };
+  const S = { tab: 'add', d: null, kind: '', f: {}, edit: 0, ed: null, fix: '', reg: false, pick: 0, month: '', stats: null, busy: false, stale: false };
   const $app = document.getElementById('app');
   const BOOT = $app.innerHTML; // экран загрузки из index.html — он же в статистике, пока считается месяц
 
@@ -102,6 +102,7 @@
 
   // Чистая форма; keep — оставить дату и валюту (смена типа записи или режима)
   function blank(keep) {
+    if (S.edit) S.kind = ''; // после исправления «Запись» открывает главную, а не раздел исправленной записи
     S.f = { date: (keep && S.f.date) || S.d.today, cur: (keep && S.f.cur) || (S.d.curs[0] || {}).name, comment: '' };
     Object.assign(S, { edit: 0, ed: null, fix: '', pick: 0 });
   }
@@ -185,9 +186,11 @@
 
   function formHtml() {
     const f = S.f, k = S.kind, d = S.d;
+    if (!k) return '<div class="kinds">' + KINDS.map(([v, label, icon]) => `<button data-act="kind" data-v="${v}"><span>${icon}</span>${label}</button>`).join('') + '</div>';
+    const [, title, icon] = KINDS.find(x => x[0] === k);
     let h = S.edit
       ? `<div class="row month"><h2 class="grow">Исправить #${S.edit}</h2><button class="btn small ghost" data-act="closeEdit">Закрыть</button></div>`
-      : '<div class="kinds">' + KINDS.map(([v, label, icon]) => `<button class="${v === k ? 'on' : ''}" data-act="kind" data-v="${v}"><span>${icon}</span>${label}</button>`).join('') + '</div>';
+      : `<div class="row month"><button data-act="kind" data-v="" aria-label="На главную">◀</button><h2 class="grow">${icon} ${title}</h2></div>`;
 
     if (k === 'Расход' && !S.edit) h += '<div class="chips seg">' + chip('mode', '', 'Разовый', !S.reg) + chip('mode', '1', 'Регулярный', S.reg) + '</div>';
     if (regMode()) {
@@ -320,7 +323,8 @@
   /* ---------- действия и запуск ---------- */
 
   const ACT = {
-    tab: t => { S.tab = t; render(); scrollTo(0, 0); if (t === 'stats') loadStats(); },
+    // «Запись» из другой вкладки возвращает к начатой форме, повторное нажатие — на главную (во время записи — нет: при ошибке ввод должен остаться)
+    tab: t => { if (t === 'add' && S.tab === t && !S.busy) return ACT.kind(''); S.tab = t; render(); scrollTo(0, 0); if (t === 'stats') loadStats(); },
     kind: v => { S.kind = v; blank(true); render(); },
     mode: v => { S.reg = !!v; blank(true); render(); },
     // сменили валюту или карту — прежнее «Списано с карты» было в другой валюте
