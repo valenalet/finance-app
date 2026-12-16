@@ -66,10 +66,14 @@ await page.locator('.kinds').waitFor();
 assert.deepEqual(await page.locator('.kinds button').evaluateAll(a => a.map(b => b.lastChild.textContent)), ['Расход', 'Пополнение', 'Снятие', 'Залог']);
 assert.equal(await page.locator('nav button').count(), 3);
 assert.equal(await page.locator('#save').count(), 0, 'на главной формы нет');
+assert.ok((await page.locator('.kinds button').first().boundingBox()).y > 150, 'кнопки разделов не у верхнего края');
+assert.equal(await page.evaluate(() => document.documentElement.scrollHeight > innerHeight), false, 'главная без прокрутки');
 if (OUT) await shot('0-home');
 await enter('Расход');
 assert.equal(await page.locator('.kinds').count(), 0, 'в разделе других разделов не видно');
 assert.match(await page.locator('h2').innerText(), /Расход/);
+const h2 = await page.locator('h2').boundingBox();
+assert.ok(Math.abs(h2.x + h2.width / 2 - 375 / 2) < 1, 'название раздела — по центру экрана');
 // начатая форма переживает поход в «Историю»; повторное нажатие на «Запись» — главная
 await fill('amount', '5');
 await page.keyboard.press('Enter'); // пока печатаешь, меню скрыто
