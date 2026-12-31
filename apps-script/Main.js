@@ -1,14 +1,11 @@
 // Точка входа: webhook Telegram, API приложения (Api.js) и меню настройки в таблице.
-// Script Properties: TELEGRAM_TOKEN, ALLOWED_USER_ID, WEBAPP_URL, SPREADSHEET_ID (задаются через меню «🤖 Бот → Настроить»), STATE, LAST_OP_ID (служебные).
+// Script Properties: TELEGRAM_TOKEN, ALLOWED_USER_ID, WEBAPP_URL, SPREADSHEET_ID (задаются через меню «🤖 Бот → Настроить»), LAST_OP_ID (служебный).
 
 const TZ = 'Asia/Bangkok';
 // Страница приложения (GitHub Pages); адрес API она получает в ?api= из кнопки меню, которую ставит «Настроить»
 const PAGE_URL = 'https://valenalet.github.io/finance-app/app/';
-const COMMANDS = [
-  { command: 'start', description: 'Меню' },
-  { command: 'undo', description: 'Отменить последнюю запись' },
-  { command: 'help', description: 'Примеры сообщений' },
-];
+const COMMANDS = [{ command: 'start', description: 'Где приложение' }];
+const START_TEXT = 'В чате ничего не записывается. Записи, история и статистика — в приложении: кнопка «Финансы» внизу слева.';
 
 // Один адрес публикации на двоих: webhook Telegram всегда приходит с ?s=<секрет>, приложение — без него.
 // Telegram ничего не возвращаем: ответ ContentService уходит редиректом 302, а пустой ответ — это 200, который ждёт Telegram.
@@ -17,6 +14,7 @@ function doPost(e) {
   telegramPost_(e);
 }
 
+// На любое сообщение и на кнопки под старыми сообщениями бот отвечает, где приложение. Таблицу не трогает, поэтому лок не нужен
 function telegramPost_(e) {
   try {
     if (!prop_('TELEGRAM_TOKEN') || !e || !e.postData || e.parameter.s !== webhookSecret_()) {
@@ -29,21 +27,11 @@ function telegramPost_(e) {
       console.warn('Чужой пользователь', from && from.id);
       return;
     }
-    const lock = LockService.getScriptLock();
-    lock.waitLock(30000);
-    props_ = null; // пока ждали очередь, предыдущий запрос мог поменять STATE — перечитываем настройки
-    try {
-      const cache = CacheService.getScriptCache();
-      if (cache.get('u' + update.update_id)) return; // Telegram повторил доставку — уже обработано
-      cache.put('u' + update.update_id, '1', 21600);
-      if (update.callback_query) onCallback_(update.callback_query);
-      else if (update.message) onMessage_(update.message);
-    } finally {
-      try { flushWrites_(); flushTg_(); } finally { lock.releaseLock(); }
-    }
+    // remove_keyboard убирает с телефона меню старого чат-бота
+    if (update.callback_query) tg_('answerCallbackQuery', { callback_query_id: update.callback_query.id, text: START_TEXT });
+    else tg_('sendMessage', { chat_id: from.id, text: START_TEXT, reply_markup: { remove_keyboard: true } });
   } catch (err) {
     console.error(err && err.stack || err);
-    try { send_('⚠️ Ошибка: ' + err.message + '\nПроверь вкладку «Операции» — запись могла не сохраниться.'); } catch (_) { /* уже залогировано */ }
   }
 }
 
@@ -60,8 +48,6 @@ function webhookSecret_() {
 let props_;
 function prop_(key) { return (props_ = props_ || PropertiesService.getScriptProperties().getProperties())[key] || null; }
 function setProp_(key, value) { PropertiesService.getScriptProperties().setProperty(key, value); if (props_) props_[key] = value; }
-function getState_() { return JSON.parse(prop_('STATE') || '{}'); }
-function setState_(s) { setProp_('STATE', JSON.stringify(s || {})); }
 function today_() { return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'); }
 
 function onOpen() {
@@ -104,8 +90,7 @@ function resetIds() {
   const ui = SpreadsheetApp.getUi();
   const next = readOps_().reduce((m, o) => Math.max(m, Number(o.id) || 0), 0) + 1;
   flushWrites_(); // readOps_ мог досчитать курсы
-  const answer = ui.alert('Сбросить нумерацию ID?', 'Следующая запись получит #' + next + '.\n\n' +
-    'Не нажимай кнопки под старыми сообщениями бота в чате: их номера могут совпасть с новыми записями.', ui.ButtonSet.YES_NO);
+  const answer = ui.alert('Сбросить нумерацию ID?', 'Следующая запись получит #' + next + '.', ui.ButtonSet.YES_NO);
   if (answer !== ui.Button.YES) return;
   PropertiesService.getScriptProperties().deleteProperty('LAST_OP_ID');
   ui.alert('Готово: следующая запись получит #' + next + '.');
