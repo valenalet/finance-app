@@ -6,7 +6,7 @@ const API_VERSION = 3; // страница шлёт свой номер; дру�
 // Комментарии строк-комиссий: по ним комиссия находится при исправлении операции
 const FEE = { transfer: 'Комиссия за перевод', atm: 'Access fee банкомата', markup: 'Наценка курса банкомата', bank: 'Комиссия банка' };
 const DEPOSIT_CAT = '🔒 Залоги'; // псевдокатегория статистики: залог — расход месяца внесения
-const RECENT = 30; // сколько последних записей отдаёт load
+const RECENT = 30; // сколько последних записей каждого типа отдаёт load: у каждого раздела приложения своя история
 
 const API = {
   load: () => apiLoad_(),
@@ -97,6 +97,7 @@ function checkInit_(initData) {
 
 function apiLoad_() {
   const today = today_(), ops = readOps_(), list = key => items_(key).map(x => ({ name: x.name, emoji: x.emoji }));
+  const count = {}; // { тип: сколько записей уже взяли }
   const transferred = {}; // { 'yyyy-MM': RUB } — подсказка «уже переведено за месяц» для даты из формы
   ops.filter(o => o.type === TYPE.transfer && o.status === ACTIVE).forEach(o => {
     const m = o.date.slice(0, 7);
@@ -108,7 +109,8 @@ function apiLoad_() {
     regular: readRegular_().sort((a, b) => (Number(a.day) || 99) - (Number(b.day) || 99)).map(p => ({ id: p.id, name: p.name, cat: p.cat || 'Прочее', cur: p.cur, plan: Number(p.plan) || 0 })),
     deposits: readDeposits_().map(x => ({ id: x.id, name: x.name, amount: Number(x.amount), cur: x.cur, status: x.status, date: x.date, returnedAt: x.returnedAt })),
     transferred,
-    recent: ops.filter(o => !o.parent).sort((a, b) => b.id - a.id).slice(0, RECENT).map(opView_),
+    recent: ops.filter(o => !o.parent).sort((a, b) => b.id - a.id)
+      .filter(o => (count[o.type] = (count[o.type] || 0) + 1) <= RECENT).map(opView_),
   };
 }
 

@@ -1,4 +1,4 @@
-// Страница «Финансы» в Telegram: главная с разделами, форма записи, история, статистика.
+// Страница «Финансы» в Telegram: разделы с формой записи и своей историей, статистика.
 // Таблицу читает и пишет Apps Script (apps-script/Api.js); курсы и комиссии для подсказок считает apps-script/Logic.js.
 // Без ?api= страница работает на подделках из mock.js
 (() => {
@@ -6,9 +6,16 @@
   const tg = window.Telegram && Telegram.WebApp && Telegram.WebApp.initData ? Telegram.WebApp : null;
   const API = new URLSearchParams(location.search).get('api') || '';
   const V = 3; // API_VERSION в Api.js
-  const DEPOSIT = 'Залог'; // в форме — четвёртый тип записи; на сервере это вкладка «Залоги», а не операция
-  // [тип, подпись, значок]; типы операций — как TYPE в Sheets.js
-  const KINDS = [['Расход', 'Расход', '💸'], ['Перевод', 'Пополнение', '🔄'], ['Снятие', 'Снятие', '🏧'], [DEPOSIT, 'Залог', '🔒']];
+  const DEPOSIT = 'Залог'; // в меню — четвёртый раздел; на сервере это вкладка «Залоги», а не операция
+  // Кнопки меню: [раздел, подпись, контур значка, линии на нём]; у открытого раздела контур с заливкой. Типы операций — как TYPE в Sheets.js
+  const TABS = [
+    ['Расход', 'Расход', 'M6 3.5h12v17l-2-1.5-2 1.5-2-1.5-2 1.5-2-1.5-2 1.5z', 'M9 8.5h6M9 12.5h6'], // чек
+    ['Перевод', 'Пополнение', 'M3 6h18v12.5H3z', 'M3 10h18M15 14.3h3M16.5 12.8v3'], // карта с плюсом
+    ['Снятие', 'Снятие', 'M6.5 9.5h11v11h-11z', 'M3.5 12V4.5h17V12M12 12.5v5M9.8 15.4l2.2 2.2 2.2-2.2'], // банкомат
+    [DEPOSIT, 'Залог', 'M5.5 11h13v9.5h-13z', 'M8.5 11V7.5a3.5 3.5 0 0 1 7 0V11M12 14.8v2'], // замок
+    ['stats', 'Статистика', 'M4 13h4v7.5H4zM10 4h4v16.5h-4zM16 9h4v11.5h-4z', ''],
+  ];
+  const icon = v => { const [, , shape, lines] = TABS.find(x => x[0] === v); return `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path class="fill" d="${shape}"/><path d="${lines}"/></svg>`; };
   const NUMS = ['amount', 'charged', 'rub', 'usd', 'fee', 'thb', 'atm', 'markup', 'op'];
   // Списки формы — вкладки таблицы (LISTS в Api.js): поле формы, подсказка в названии, слова для сообщения внизу
   const LISTS = {
@@ -16,11 +23,11 @@
     curs: { k: 'cur', ph: 'Например, EUR', what: ['Валюта', 'а'] },
     sources: { k: 'source', ph: 'Например, Карта EUR', what: ['Способ оплаты', ''] },
   };
-  // kind — раздел (тип из KINDS), пустой — главная; d — ответ load; f — поля формы (ключи как data в formData_); edit — ID исправляемой записи;
+  // tab — 'add' (раздел kind) или 'stats'; hist — «История» под формой раскрыта, y — где в ней стояли, когда открыли запись; d — ответ load; f — поля формы (ключи как data в formData_); edit — ID исправляемой записи;
   // reg — расход «Регулярный», pick — выбранный в нём платёж: ID или 'new' (заводим новый);
   // fix — список в режиме «Изменить» (ключ LISTS или 'regular'); ed — открытый редактор пункта { key, old, name, emoji }, old пустой — новый
   // stale — на экране данные прошлого запуска, свежие ещё идут с сервера (start)
-  const S = { tab: 'add', d: null, kind: '', f: {}, edit: 0, ed: null, fix: '', reg: false, pick: 0, month: '', stats: null, busy: false, stale: false };
+  const S = { tab: 'add', kind: 'Расход', hist: false, y: null, d: null, f: {}, edit: 0, ed: null, fix: '', reg: false, pick: 0, month: '', stats: null, busy: false, stale: false };
   const $app = document.getElementById('app');
   const BOOT = $app.innerHTML; // экран загрузки из index.html — он же в статистике, пока считается месяц
 
@@ -62,7 +69,7 @@
       } catch (e) {
         // нет сети или Google отдал страницу ошибки вместо JSON. Чтение повторяем, запись нет: она могла пройти, вышел бы дубль
         if (read && i < 2) { await new Promise(ok => setTimeout(ok, 1000 * 2 ** i)); continue; }
-        throw new Error(read ? 'Сервер Google не ответил' : 'Сервер Google не ответил. Проверь «Историю», прежде чем повторять');
+        throw new Error(read ? 'Сервер Google не ответил' : 'Сервер Google не ответил. Открой приложение заново и проверь в «Истории», записалось ли');
       }
       if (!j.ok) throw Object.assign(new Error(j.error), { server: true });
       return j.result;
@@ -96,13 +103,13 @@
     }
     S.busy = false;
     render();
+    if (S.tab === 'stats') loadStats(); // ушли в статистику, пока шла запись: прежние цифры устарели
   }
 
   /* ---------- форма ---------- */
 
   // Чистая форма; keep — оставить дату и валюту (смена типа записи или режима)
   function blank(keep) {
-    if (S.edit) S.kind = ''; // после исправления «Запись» открывает главную, а не раздел исправленной записи
     S.f = { date: (keep && S.f.date) || S.d.today, cur: (keep && S.f.cur) || (S.d.curs[0] || {}).name, comment: '' };
     Object.assign(S, { edit: 0, ed: null, fix: '', pick: 0 });
   }
@@ -186,11 +193,9 @@
 
   function formHtml() {
     const f = S.f, k = S.kind, d = S.d;
-    if (!k) return '<div class="kinds">' + KINDS.map(([v, label, icon]) => `<button data-act="kind" data-v="${v}"><span>${icon}</span>${label}</button>`).join('') + '</div>';
-    const [, title, icon] = KINDS.find(x => x[0] === k);
     let h = S.edit
       ? `<div class="row month"><h2 class="grow">Исправить #${S.edit}</h2><button class="btn small ghost" data-act="closeEdit">Закрыть</button></div>`
-      : `<div class="row month"><button data-act="kind" data-v="" aria-label="На главную">◀</button><h2 class="grow">${icon} ${title}</h2></div>`;
+      : `<div class="month"><h2>${icon(k)}${TABS.find(x => x[0] === k)[1]}</h2></div>`;
 
     if (k === 'Расход' && !S.edit) h += '<div class="chips seg">' + chip('mode', '', 'Разовый', !S.reg) + chip('mode', '1', 'Регулярный', S.reg) + '</div>';
     if (regMode()) {
@@ -227,7 +232,7 @@
         field('usd', 'Списано с карты всего, USD') + text('comment', 'Комментарий', 'Необязательно') + '</div>';
     }
     if (k === DEPOSIT) {
-      const held = d.deposits.filter(x => x.status === 'Внесён');
+      const held = d.deposits.filter(x => x.status !== 'Возвращён');
       if (held.length) {
         h += '<div class="card"><h3>Внесённые залоги</h3>' + held.map(x => `<div class="item"><div class="grow">${esc(x.name)}` +
           `<div class="hint">${esc(money(x.amount, x.cur) + (x.date ? ' · с ' + day(x.date) : ''))}</div></div>` +
@@ -238,7 +243,9 @@
     }
     h += `<div id="calc" class="calc hint">${calcText()}</div>`;
     h += `<button id="save" class="btn" data-act="save"${S.busy || !complete() ? ' disabled' : ''}>Сохранить</button>`;
-    if (S.edit) h += '<button class="btn danger" data-act="cancelOp">Отменить запись</button>';
+    if (S.edit) return h + '<button class="btn danger" data-act="cancelOp">Отменить запись</button>';
+    const past = histHtml(k);
+    if (past) h += `<button class="btn ghost more" data-act="hist" aria-expanded="${S.hist}">${S.hist ? 'Скрыть историю' : 'История'}</button>` + (S.hist ? past : '');
     return h;
   }
 
@@ -260,7 +267,6 @@
     const r = await api('saveOp', { type: S.kind, id: was || undefined, data: payload(), newRegular: fresh ? name : undefined });
     setData(r);
     blank();
-    if (was) S.tab = 'hist';
     scrollTo(0, 0);
     const listed = fresh && (r.regular.find(p => norm_(p.name) === norm_(name)) || { name }).name; // как записан во вкладке
     return (was ? 'Исправлено #' : 'Записано #') + r.id + (fresh ? ' · «' + listed + '» в регулярных' : '');
@@ -268,20 +274,35 @@
 
   /* ---------- история ---------- */
 
-  function histHtml() {
-    const list = S.d.recent;
-    if (!list.length) return '<div class="card hint">Записей пока нет</div>';
-    return '<div class="card">' + list.map(o => {
-      const kind = KINDS.find(x => x[0] === o.type && x[0] !== DEPOSIT), exp = o.type === 'Расход';
-      const can = !!(o.data && kind); // исправлять можно активную запись известного типа
-      const title = exp ? emoji(o.cat) + o.cat : kind ? kind[2] + ' ' + kind[1] : o.type;
-      const second = exp ? (o.charged ? money(o.charged, cardCur_(o.source) || '') : '') : '→ ' + money(o.got, o.gotCur);
-      const sub = ['#' + o.id, day(o.date), exp ? o.source : 'курс ' + fmt_(o.rate), o.comment, o.data ? '' : 'отменена'].filter(Boolean).join(' · ');
-      return `<div class="item${can ? ' tap' : ''}${o.data ? '' : ' off'}"${can ? ` data-act="open" data-v="${o.id}"` : ''}>` +
-        `<div class="grow"><div class="t">${esc(title)}</div><div class="hint">${esc(sub)}</div></div>` +
-        `<div class="sum">${esc(money(o.amount, o.cur))}${second ? `<div class="hint">${esc(second)}</div>` : ''}</div>` +
-        (o.data ? '' : `<button class="btn small danger" data-act="del" data-v="${o.id}">Удалить</button>`) + '</div>';
-    }).join('') + '</div>';
+  const dayTitle = iso => {
+    const wd = /^\d{4}-\d\d-\d\d$/.test(iso || '') ? new Date(iso).getUTCDay() : NaN; // NaN — в таблицу вписали не дату
+    return wd >= 0 ? (iso === S.d.today ? 'Сегодня' : ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'][wd]) + ', ' + dmy_(iso) : esc(iso) || 'Без даты';
+  };
+  const odd = o => !TABS.some(x => x[0] === o.type); // тип в таблице вписан с ошибкой: запись видна в «Расходе», исправить её можно только в таблице
+
+  // История раздела по дням, новые сверху; пусто — записей нет. У «Залога» — возвращённые, по дню возврата: внесённые — над формой
+  function histHtml(kind) {
+    const list = kind === DEPOSIT ? S.d.deposits.filter(x => x.status === 'Возвращён').map(x => Object.assign({}, x, { from: x.date, date: x.returnedAt })) : S.d.recent.filter(o => o.type === kind || (kind === 'Расход' && odd(o)));
+    let h = '', last = null;
+    list.sort((a, b) => String(b.date).localeCompare(a.date) || b.id - a.id).forEach(o => {
+      if (o.date !== last) h += (last === null ? '' : '</div>') + `<h3 class="day">${dayTitle(o.date)}</h3><div class="card">`;
+      last = o.date;
+      h += kind === DEPOSIT ? itemHtml(o.name, o.from ? 'внесён ' + day(o.from) : '', esc(money(o.amount, o.cur))) : opHtml(o);
+    });
+    return last === null ? '' : h + '</div>';
+  }
+
+  const itemHtml = (title, sub, sum, more = '', attrs = 'class="item"') => `<div ${attrs}><div class="grow"><div class="t">${esc(title)}</div><div class="hint">${esc(sub)}</div></div>` +
+    (sum ? `<div class="sum">${sum}</div>` : '') + more + '</div>';
+
+  // Нажатие на активную запись открывает её в форме, у отменённой — «Удалить»
+  function opHtml(o) {
+    const exp = o.type === 'Расход', charged = exp && o.charged ? `<div class="hint">${esc(money(o.charged, cardCur_(o.source) || ''))}</div>` : '';
+    return itemHtml(exp ? emoji(o.cat) + o.cat : odd(o) ? o.type || 'Без типа' : money(o.amount, o.cur) + ' → ' + money(o.got, o.gotCur),
+      ['#' + o.id, exp || odd(o) ? o.source : 'курс ' + fmt_(o.rate), o.comment, o.data ? '' : 'отменена'].filter(Boolean).join(' · '),
+      exp || odd(o) ? esc(money(o.amount, o.cur)) + charged : '',
+      o.data ? '' : `<button class="btn small danger" data-act="del" data-v="${o.id}">Удалить</button>`,
+      !o.data ? 'class="item off"' : odd(o) ? 'class="item"' : `class="item tap" data-act="open" data-v="${o.id}"`);
   }
 
   /* ---------- статистика ---------- */
@@ -309,11 +330,11 @@
       ? s.cats.map(c => line(esc(emoji(c.cat) + c.cat), many(c.sums))).join('') + line('<b>Итого</b>', '<b>' + many(s.total) + '</b>')
       : '<div class="hint">Расходов нет</div>') + '</div>';
     const moves = [], t = s.transfers, w = s.withdrawals;
-    if (Object.keys(s.back).length) moves.push(line('↩️ Вернулись залоги', many(s.back)));
-    if (t) moves.push(line(`🔄 Пополнения (${t.count})<div class="hint">курс ${fmt_(t.rub / t.usd)} RUB/USD</div>`, money(t.rub, 'RUB') + `<div class="hint">→ ${money(t.usd, 'USD')}</div>`));
+    if (Object.keys(s.back).length) moves.push(line(icon(DEPOSIT) + 'Вернулись залоги', many(s.back)));
+    if (t) moves.push(line(`${icon('Перевод')}Пополнения (${t.count})<div class="hint">курс ${fmt_(t.rub / t.usd)} RUB/USD</div>`, money(t.rub, 'RUB') + `<div class="hint">→ ${money(t.usd, 'USD')}</div>`));
     if (w) {
       const fees = [['access fee', w.atm, 'THB'], ['наценка курса', w.markup, 'USD'], ['банк', w.bank, 'USD']].filter(x => x[1]).map(x => x[0] + ' ' + money(x[1], x[2]));
-      moves.push(line(`🏧 Снятия (${w.count})<div class="hint">курс ${fmt_(w.thb / w.usd)} THB/USD${fees.length ? '<br>' + fees.join(' · ') : ''}</div>`,
+      moves.push(line(`${icon('Снятие')}Снятия (${w.count})<div class="hint">курс ${fmt_(w.thb / w.usd)} THB/USD${fees.length ? '<br>' + fees.join(' · ') : ''}</div>`,
         money(w.usd, 'USD') + `<div class="hint">→ ${money(w.thb, 'THB')}</div>`));
     }
     if (moves.length) h += '<div class="card"><h3>Обмен и возвраты</h3>' + moves.join('') + '</div>';
@@ -323,9 +344,17 @@
   /* ---------- действия и запуск ---------- */
 
   const ACT = {
-    // «Запись» из другой вкладки возвращает к начатой форме, повторное нажатие — на главную (во время записи — нет: при ошибке ввод должен остаться)
-    tab: t => { if (t === 'add' && S.tab === t && !S.busy) return ACT.kind(''); S.tab = t; render(); scrollTo(0, 0); if (t === 'stats') loadStats(); },
-    kind: v => { S.kind = v; blank(true); render(); },
+    // из статистики в тот же раздел — к начатой форме, в другой раздел — к чистой; повторное нажатие закрывает исправление
+    tab: v => {
+      const stats = v === 'stats';
+      if (v === S.kind && S.tab === 'add' && S.edit && !S.busy) return ACT.closeEdit();
+      if (!stats && v !== S.kind) { Object.assign(S, { kind: v, hist: false }); blank(!S.edit); } // дата исправляемой записи новой не нужна
+      S.tab = stats ? v : 'add';
+      render();
+      scrollTo(0, 0);
+      if (stats) loadStats();
+    },
+    hist: () => { S.hist = !S.hist; render(); },
     mode: v => { S.reg = !!v; blank(true); render(); },
     // сменили валюту или карту — прежнее «Списано с карты» было в другой валюте
     set: (v, k) => { if ((k === 'cur' || k === 'source') && S.f[k] !== v) S.f.charged = ''; S.f[k] = v; render(); },
@@ -393,16 +422,16 @@
     save: () => run(save),
     open: id => {
       const o = S.d.recent.find(x => x.id === Number(id));
-      Object.assign(S, { tab: 'add', kind: o.type, f: Object.assign({}, o.data), edit: o.id, ed: null, fix: '', pick: 0 });
+      if (!o || !o.data) return render(); // отменили или удалили в другом месте, а строка на экране старая
+      Object.assign(S, { y: scrollY, f: Object.assign({}, o.data), edit: o.id, ed: null, fix: '', pick: 0 });
       render();
       scrollTo(0, 0);
     },
-    closeEdit: () => { blank(); S.tab = 'hist'; render(); },
+    closeEdit: () => { blank(); render(); },
     cancelOp: () => ask('Отменить запись #' + S.edit + '? Её комиссии тоже отменятся.').then(yes => yes && run(async () => {
       const id = S.edit;
       setData(await api('cancelOp', { id }));
       blank();
-      S.tab = 'hist';
       return 'Запись #' + id + ' отменена';
     })),
     del: id => ask('Удалить запись #' + id + ' из таблицы совсем?').then(yes => yes && run(async () => {
@@ -422,10 +451,17 @@
   };
 
   function render() {
-    document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === S.tab));
-    $app.innerHTML = S.tab === 'add' ? formHtml() : S.tab === 'hist' ? histHtml() : statsHtml();
+    document.querySelectorAll('nav button').forEach(b => {
+      const v = b.dataset.v;
+      const on = v === (S.tab === 'stats' ? S.tab : S.kind);
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-current', on);
+      b.disabled = S.busy && v !== 'stats' && v !== S.kind; // идёт запись: другой раздел стёр бы форму, а при ошибке ввод должен остаться
+    });
+    $app.innerHTML = S.tab === 'stats' ? statsHtml() : formHtml();
     if (S.busy) $app.querySelectorAll('button').forEach(b => (b.disabled = true));
     else if (S.stale) $app.querySelectorAll(STALE).forEach(b => (b.disabled = true));
+    if (S.y != null && !S.edit) { scrollTo(0, S.y); S.y = null; } // запись закрыли — на то же место в истории
   }
 
   document.addEventListener('click', e => {
@@ -469,6 +505,7 @@
   });
 
   async function start() {
+    document.querySelector('nav').innerHTML = TABS.map(([v, label]) => `<button data-act="tab" data-v="${v}">${icon(v)}${label}</button>`).join('');
     if (tg) {
       tg.ready();
       tg.expand();

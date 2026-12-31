@@ -64,31 +64,40 @@
   .inp:focus-within .done { color: var(--btn); opacity: 1; }
   input.emoji { flex: none; width: 48px; padding: 10px 0; text-align: center; }
   input.emoji::placeholder { opacity: .35; }
-  /* главная: разделы посередине экрана — до верхнего края тянуться неудобно. 96px — отступы main */
-  .kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-content: center; min-height: calc(100vh - 96px - env(safe-area-inset-bottom)); }
-  .kinds button { display: grid; place-content: center; justify-items: center; gap: 8px; min-height: 130px; border-radius: 14px; background: var(--card); font-size: 17px; line-height: 22px; }
-  .kinds button span { font-size: 40px; line-height: 46px; }
   .btn { width: 100%; min-height: 50px; border-radius: 12px; background: var(--btn); color: var(--btn-text); font-size: 17px; font-weight: 600; }
   .btn.small { width: auto; min-height: 36px; padding: 0 12px; font-size: 15px; }
   .btn.ghost { background: var(--card); color: var(--btn); }
   .btn.danger { background: var(--card); color: var(--danger); }
   .btn + .btn { margin-top: 8px; }
+  .btn.more { margin-top: 32px; } /* «История» — про весь раздел, а не про форму над ней */
   .row > .btn + .btn { margin-top: 0; }
   .calc { margin: -4px 2px 12px; }
   .calc:empty { display: none; }
   .item { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 8px 0; border-bottom: 1px solid var(--line); }
   .item:last-child { border-bottom: 0; }
+  .item .grow { overflow-wrap: anywhere; } /* длинная ссылка в комментарии не раздвигает страницу */
   .item.tap { cursor: pointer; }
+  h3.day { margin: 16px 4px 6px; color: var(--hint); font-size: 13px; line-height: 18px; }
+  /* список под заголовком дня: отступ карточки не складывается с отступом крайней строки, иначе её текст — не посередине */
+  .day + .card > .item { padding: 12px 0; }
+  .day + .card > .item:first-child { margin-top: -12px; }
+  .day + .card > .item:last-child { margin-bottom: -12px; }
   .item.off .t, .item.off .sum { opacity: .5; text-decoration: line-through; }
   .sum { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .month { margin-bottom: 12px; }
   .month h2 { text-align: center; }
-  .month button + h2:last-child { margin-right: 52px; } /* кнопка только слева: справа столько же (44 + 8), чтобы название было по центру */
   .month button { min-width: 44px; min-height: 44px; border-radius: 12px; background: var(--card); font-size: 18px; }
-  nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; background: var(--card); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
-  nav button { flex: 1; min-height: 56px; display: grid; justify-items: center; align-content: center; gap: 2px; color: var(--hint); font-size: 12px; line-height: 14px; }
-  nav button span { font-size: 20px; line-height: 22px; }
-  nav button.on { color: var(--btn); }
+  /* Меню — плавающей капсулой, как в group-travel-app: значки линиями, у открытого раздела — подложка и значок с заливкой */
+  nav { position: fixed; left: 8px; right: 8px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 2; max-width: 560px; margin: 0 auto; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
+    gap: 2px; padding: 5px; border-radius: 32px; background: var(--card); box-shadow: 0 8px 26px rgba(12, 19, 29, .16), 0 0 0 .5px rgba(12, 19, 29, .06); }
+  nav button { display: grid; justify-items: center; align-content: center; gap: 2px; min-height: 54px; padding: 0; border-radius: 26px; color: var(--hint); font-size: min(10px, 2.7vw); line-height: 12px; font-weight: 500; }
+  nav button.on { color: var(--btn); background: var(--field); font-weight: 600; }
+  @supports (color: color-mix(in srgb, red, blue)) { nav button.on { background: color-mix(in srgb, var(--btn) 14%, transparent); } }
+  .ic { width: 25px; height: 25px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  :is(h2, .item) .ic { width: 24px; height: 24px; margin-right: 6px; vertical-align: -5px; color: var(--btn); }
+  .item .ic { width: 20px; height: 20px; }
+  nav .on .ic { stroke-width: 2; }
+  nav .on .fill { fill: currentColor; fill-opacity: .16; }
   /* Telegram поднимает приложение над клавиатурой: меню закрыло бы поле. Возвращается с задержкой — иначе нажатие на кнопку
      у нижнего края, снявшее фокус с поля, попало бы в появившееся меню */
   nav { transition: visibility 0s .3s; }
@@ -103,20 +112,16 @@
   body.stale::before { content: ''; position: fixed; top: 0; left: 0; z-index: 3; width: 30%; height: 2px; background: var(--btn); animation: slide 1s ease-in-out infinite; }
   @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
   @media (prefers-reduced-motion: reduce) { .boot *, body.stale::before { animation: none; } }
-  #toast { position: fixed; left: 12px; right: 12px; bottom: calc(68px + env(safe-area-inset-bottom)); z-index: 3; padding: 12px 14px; border-radius: 12px; background: rgba(30, 30, 30, .92); color: #fff; text-align: center; }
+  #toast { position: fixed; left: 12px; right: 12px; bottom: calc(84px + env(safe-area-inset-bottom)); z-index: 3; padding: 12px 14px; border-radius: 12px; background: rgba(30, 30, 30, .92); color: #fff; text-align: center; }
   #toast.err { background: var(--danger); }
 </style>
 </head>
 <body>
 <main id="app"><div class="boot" role="status"><i class="bag" aria-hidden="true">💰</i><i class="shadow"></i>Загружаю</div></main>
-<nav hidden>
-  <button data-act="tab" data-v="add"><span>✏️</span>Запись</button>
-  <button data-act="tab" data-v="hist"><span>🧾</span>История</button>
-  <button data-act="tab" data-v="stats"><span>📊</span>Статистика</button>
-</nav>
+<nav hidden aria-label="Разделы"></nav>
 <div id="toast" hidden></div>
 <!-- Logic.js — тот же файл, что на сервере: курсы и комиссии считаются одинаково. ?v= менять при каждой выкладке, иначе Telegram возьмёт старое из кэша -->
-<script src="../apps-script/Logic.js?v=17"></script>
-<script src="app.js?v=17"></script>
+<script src="../apps-script/Logic.js?v=18"></script>
+<script src="app.js?v=18"></script>
 </body>
 </html>
