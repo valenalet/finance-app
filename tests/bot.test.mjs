@@ -31,14 +31,14 @@ for (const text of ['/start', '/undo', '350 thb рестораны ужин', '�
   const [m, ...rest] = post({ message: { from: { id: 1 }, text } });
   assert.equal(rest.length, 0, 'один ответ');
   assert.deepEqual([m.method, m.chat_id, m.reply_markup], ['sendMessage', 1, { remove_keyboard: true }], text);
-  assert.match(m.text, /^В чате ничего не записывается\. .*в приложении: кнопка «Финансы»/);
+  assert.match(m.text, /^В чате ничего не записывается, запускай приложение — .*«Финансы»/);
 }
 assert.equal(post({ message: { from: { id: 1 }, photo: [] } }).length, 1, 'сообщение без текста — тот же ответ');
 for (const data of ['undo:1', 'del:1', 'a:cat:0']) {
   const [m, ...rest] = post({ callback_query: { id: 'q', from: { id: 1 }, data, message: { message_id: 5 } } });
   assert.equal(rest.length, 0);
   assert.deepEqual([m.method, m.callback_query_id], ['answerCallbackQuery', 'q'], 'старая кнопка не крутится и ничего не делает');
-  assert.match(m.text, /в приложении/);
+  assert.match(m.text, /запускай приложение/);
 }
 assert.equal(ops().length, 0, 'чат в таблицу не пишет');
 assert.deepEqual(post({ message: { from: { id: 1 }, text: '/start' } }, 'wrong'), [], 'без верного секрета — молчим');
