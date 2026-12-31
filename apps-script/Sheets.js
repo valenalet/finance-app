@@ -2,7 +2,7 @@
 
 // Ключ поля ↔ заголовок колонки (по одному индексу). Колонки в таблице ищутся по заголовку, порядок здесь — только для новой таблицы.
 const OP_KEYS = ['id', 'date', 'type', 'cat', 'amount', 'cur', 'source', 'charged', 'got', 'gotCur', 'rate', 'pair', 'comment', 'status', 'parent', 'created'];
-// Регулярные платежи — заготовки; оплачен ли платёж в месяце, видно по «Операциям» (regularStates_)
+// Регулярные платежи — заготовки расхода, без отметки об оплате
 const REG_KEYS = ['id', 'name', 'cat', 'plan', 'cur', 'period', 'day'];
 const DEP_KEYS = ['id', 'name', 'amount', 'cur', 'status', 'date', 'returnedAt'];
 // Списки формы — вкладки «название | эмодзи»: категории, валюты, чем платил (items_)
@@ -61,8 +61,8 @@ function readRows_(key, keys, requiredKey) {
     .filter(o => o[requiredKey] !== '');
 }
 
-// Записи за запуск копятся в pending_ и уходят в таблицу в flushWrites_ — перед любым ответом в Telegram (tg_)
-// и в конце doPost: так «Записано» появляется только после записи. Новая строка — под последней с данными,
+// Записи за запуск копятся в pending_ и уходят в таблицу в flushWrites_ — в конце apiRun_,
+// до ответа странице: «Записано» появляется только после записи. Новая строка — под последней с данными,
 // её номер — длина кэша вкладки после записи.
 const pending_ = [];
 function writeRow_(key, keys, o) {
@@ -115,7 +115,7 @@ function isoOf_(v) {
 }
 function toDate_(iso) { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d); }
 
-// Один запрос Telegram = одно выполнение скрипта: «Операции» читаются один раз, addOp_ дописывает в этот список
+// Один запрос = одно выполнение скрипта: «Операции» читаются один раз, addOp_ дописывает в этот список
 let ops_;
 function readOps_() {
   if (ops_) return ops_;
@@ -139,8 +139,8 @@ function writeOp_(o) {
   writeRow_('ops', OP_KEYS, Object.assign({}, o, { date: toDate_(o.date) }));
 }
 
-// Новый ID = максимальный из журнала и последнего выданного (LAST_OP_ID) + 1: после удаления строк ID не переиспользуется,
-// и кнопки старых сообщений не попадут в чужую запись. Вызывается под LockService.
+// Новый ID = максимальный из журнала и последнего выданного (LAST_OP_ID) + 1: после удаления строк ID не переиспользуется.
+// Вызывается под LockService.
 function addOp_(o) {
   const idCol = colsOf_('ops')[0];
   o.id = tab_('ops').slice(1).reduce((m, r) => Math.max(m, Number(r[idCol]) || 0), Number(prop_('LAST_OP_ID')) || 0) + 1;
@@ -167,7 +167,7 @@ function deleteRows_(key, rows) {
 
 // Платёж, добавленный вручную без ID, получает его автоматически
 function readRegular_() {
-  const list = readRows_('regular', REG_KEYS, 'name').map(p => Object.assign(p, { period: canon_(p.period, Object.keys(PERIOD_MONTHS)) }));
+  const list = readRows_('regular', REG_KEYS, 'name').map(p => Object.assign(p, { period: canon_(p.period, PERIODS) }));
   let max = list.reduce((m, p) => Math.max(m, Number(p.id) || 0), 0);
   list.filter(p => !p.id).forEach(p => { p.id = ++max; writeRegular_(p); });
   return list;
@@ -203,9 +203,6 @@ function items_(key) {
 }
 function names_(key) { return items_(key).map(x => x.name); }
 function categories_() { return names_('cats'); }
-function catEmoji_(name) { const c = items_('cats').find(x => x.name === name); return c ? c.emoji : ''; }
-// «🛒 Продукты»; без эмодзи — просто название
-function catLabel_(name) { return (catEmoji_(name) ? catEmoji_(name) + ' ' : '') + name; }
 
 // Создаёт недостающие вкладки. Существующие вкладки с данными не трогает — повторный запуск безопасен.
 function setupSheets_() {
@@ -240,7 +237,7 @@ function setupSheets_() {
     }
     if (key === 'regular') {
       column('Валюта').setDataValidation(list(['RUB', 'USD', 'THB']));
-      column('Периодичность').setDataValidation(list(Object.keys(PERIOD_MONTHS)));
+      column('Периодичность').setDataValidation(list(PERIODS));
     }
     if (key === 'deposits') {
       column('Валюта').setDataValidation(list(['RUB', 'USD', 'THB']));

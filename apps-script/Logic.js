@@ -1,6 +1,7 @@
-// Чистые функции без сервисов Google: разбор текста, курсы, сроки платежей.
+// Чистые функции без сервисов Google: разбор строки расхода, курсы, даты. Грузится и сервером, и страницей.
 // Проверяются локально: node tests/logic.test.mjs
 
+// Разбор строки («350 бат нал рестораны ужин») сейчас никто не вызывает: он оставлен для быстрого ввода в приложении
 const CURRENCY_WORDS = {
   rub: 'RUB', rur: 'RUB', 'р': 'RUB', '₽': 'RUB', 'руб': 'RUB', 'рубль': 'RUB', 'рубля': 'RUB', 'рублей': 'RUB',
   usd: 'USD', '$': 'USD', 'дол': 'USD', 'долл': 'USD', 'доллар': 'USD', 'доллара': 'USD', 'долларов': 'USD', 'бакс': 'USD', 'баксов': 'USD',
@@ -13,10 +14,10 @@ const SOURCE_WORDS = {
   'карта': 'Карта', 'картой': 'Карта', 'карт': 'Карта', 'card': 'Карта',
   'нал': 'Наличные', 'наличные': 'Наличные', 'наличными': 'Наличные', 'наличка': 'Наличные', 'налом': 'Наличные', 'кэш': 'Наличные', 'cash': 'Наличные',
 };
-// Начальные вкладки «Чем платил» и «Валюты» (дальше списки правятся в приложении) и кнопки чат-бота. THB, USD, RUB нужны пополнениям и снятиям
+// Начальные вкладки «Чем платил» и «Валюты» (дальше списки правятся в приложении). THB, USD, RUB нужны пополнениям и снятиям
 const SOURCES = ['Карта USD', 'Карта RUB', 'Карта THB', 'Наличные'];
 const CURRENCIES = ['THB', 'USD', 'RUB'];
-const PERIOD_MONTHS = { 'Ежемесячно': 1, 'Ежеквартально': 3, 'Раз в полгода': 6, 'Ежегодно': 12 };
+const PERIODS = ['Ежемесячно', 'Ежеквартально', 'Раз в полгода', 'Ежегодно'];
 const MONTHS_RU = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
 
 function own_(obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); }
@@ -38,18 +39,12 @@ function currencyOf_(token) {
   return own_(CURRENCY_WORDS, t) ? CURRENCY_WORDS[t] : null;
 }
 
-// Способ оплаты, начинающийся с words[i]: { source, len } — сколько слов он занял. «Карта» без валюты → 'Карта' (какая — спросим)
+// Способ оплаты, начинающийся с words[i]: { source, len } — сколько слов он занял. «Карта» без валюты → 'Карта' (какая — неизвестно)
 function sourceAt_(words, i) {
   const kind = own_(SOURCE_WORDS, norm_(words[i])) ? SOURCE_WORDS[norm_(words[i])] : null;
   if (kind !== 'Карта') return { source: kind, len: 1 };
   const cur = words[i + 1] ? currencyOf_(words[i + 1]) : null;
   return cur ? { source: 'Карта ' + cur, len: 2 } : { source: kind, len: 1 };
-}
-
-// Ответ на «Чем платил?»: «нал», «карта usd», кнопка «Карта USD». Карта без валюты не подходит.
-function sourceOf_(text) {
-  const s = sourceAt_(String(text).trim().split(/\s+/), 0).source;
-  return s === 'Карта' ? null : s;
 }
 
 // 'Карта USD' → 'USD'; наличные и старое значение «карта» без валюты → null
@@ -75,11 +70,6 @@ function shiftIso_(iso, days) {
 }
 
 function shiftMonth_(ym, delta) { return shiftIso_(ym + '-15', delta * 30.5).slice(0, 7); }
-
-function monthsBetween_(fromYm, toYm) {
-  const [a, b] = [fromYm, toYm].map(s => s.split('-').map(Number));
-  return (b[0] - a[0]) * 12 + (b[1] - a[1]);
-}
 
 function monthTitle_(ym) { return MONTHS_RU[Number(ym.slice(5, 7)) - 1] + ' ' + ym.slice(0, 4); }
 function dmy_(iso) { return iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.' + iso.slice(0, 4); }
@@ -142,7 +132,7 @@ function matchCategory_(text, cats) {
 // «266 бат продукты карта usd 7.99» — второе число при оплате картой: сколько списано с карты
 function parseExpense_(text, cats, today) {
   // источник вынимаем до разбора, иначе «usd» из «карта usd» стало бы валютой покупки
-  // shortcut: «карта» внутри комментария («сим карта») тоже станет источником; экран «Записать?» это покажет
+  // shortcut: «карта» внутри комментария («сим карта») тоже станет источником: перед записью покажи разобранное и спроси
   const words = String(text || '').trim().split(/\s+/);
   const i = words.findIndex(w => own_(SOURCE_WORDS, norm_(w)));
   const found = i >= 0 ? sourceAt_(words, i) : { source: null, len: 0 };
@@ -187,12 +177,3 @@ function calcWithdrawal_(w) {
 
 // Курс без комиссий и наценки: сколько THB (наличные + fee) пришлось на USD, ушедшие собственно на обмен
 function cleanRate_(thb, usd, thbFees, usdFees) { return (thb + thbFees) / (usd - usdFees); }
-
-// 'paid' — оплачен в этом месяце, 'due' — надо оплатить, 'later' — не в этом месяце
-function regularState_(period, paidFor, month) {
-  const p = canon_(period || '', Object.keys(PERIOD_MONTHS));
-  const n = own_(PERIOD_MONTHS, p) ? PERIOD_MONTHS[p] : (Number(p) || 1);
-  if (paidFor === month) return 'paid';
-  return !paidFor || monthsBetween_(paidFor, month) >= n ? 'due' : 'later';
-}
-

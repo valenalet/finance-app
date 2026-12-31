@@ -1,4 +1,4 @@
-// API для приложения (Mini App) и общая с чат-ботом запись операций.
+// API для приложения (Mini App) и запись операций.
 // Страница шлёт POST без ?s= с JSON {action, v, initData, ...}; doPost (Main.js) передаёт его в apiPost_.
 // Отвечаем JSON {ok: true, result} или {ok: false, error}. Ответ ContentService уходит редиректом 302 — браузер проходит его сам.
 
@@ -56,7 +56,7 @@ function apiPost_(e) {
   return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
 }
 
-// Действие под тем же локом, что и webhook: addOp_ выдаёт ID под ним, а readOps_ может дописать курс даже при чтении.
+// Действие под локом: addOp_ выдаёт ID под ним, а readOps_ может дописать курс даже при чтении.
 // Тестовый режим страницы вызывает его напрямую, без подписи.
 function apiRun_(req) {
   if (Number(req.v) !== API_VERSION) throw new Error('Приложение обновилось: закрой его и открой заново');
@@ -105,7 +105,7 @@ function apiLoad_() {
   return {
     today,
     cats: list('cats'), curs: list('curs'), sources: list('sources'),
-    regular: regularStates_(today.slice(0, 7)).map(p => ({ id: p.id, name: p.name, cat: p.cat || 'Прочее', cur: p.cur, plan: Number(p.plan) || 0 })),
+    regular: readRegular_().sort((a, b) => (Number(a.day) || 99) - (Number(b.day) || 99)).map(p => ({ id: p.id, name: p.name, cat: p.cat || 'Прочее', cur: p.cur, plan: Number(p.plan) || 0 })),
     deposits: readDeposits_().map(x => ({ id: x.id, name: x.name, amount: Number(x.amount), cur: x.cur, status: x.status, date: x.date, returnedAt: x.returnedAt })),
     transferred,
     recent: ops.filter(o => !o.parent).sort((a, b) => b.id - a.id).slice(0, RECENT).map(opView_),
@@ -167,7 +167,7 @@ function amount_(d, key, field, optional) {
 
 function inList_(key, v, field) { return names_(key).indexOf(v) >= 0 ? v : bad_(field); }
 
-// Данные формы → те же поля, что собирает диалог чат-бота (flow_)
+// Данные формы → проверенные поля операции
 function formData_(type, d) {
   d = d || {};
   const base = { date: isoDate_(d.date), comment: String(d.comment || '').trim().slice(0, 300) };
@@ -198,7 +198,7 @@ function depositData_(d) {
   return { name, amount: amount_(d, 'amount', 'Сумма'), cur: inList_('curs', d.cur, 'Валюта'), date: isoDate_(d.date) };
 }
 
-// ---------- Запись операций: общая для приложения и чат-бота ----------
+// ---------- Запись операций ----------
 
 function findOp_(id) { return readOps_().find(o => o.id === id); }
 
@@ -277,11 +277,6 @@ function removeItem_(key, name) {
   if (it) deleteRows_(key, [it.row]);
 }
 
-// Чат-бот: новая категория из диалога → как она записана во вкладке; null — название не годится
-function ensureCategory_(name) {
-  try { return saveItem_('cats', '', name, ''); } catch (e) { return null; }
-}
-
 // Название платежа: с большой буквы, до 60 символов, без повтора другого платежа (регистр не важен); id — сам правимый платёж
 function regularName_(v, id) {
   const name = cap_(String(v || '').trim());
@@ -312,11 +307,6 @@ function calcFromData_(type, d) {
   return type === TYPE.transfer ? calcTransfer_([d.rub, d.usd], { fee: d.fee || 0 }) : calcWithdrawal_(d);
 }
 
-function transferredInMonth_(month) {
-  return readOps_().filter(o => o.type === TYPE.transfer && o.status === ACTIVE && o.date.slice(0, 7) === month)
-    .reduce((s, o) => s + Number(o.amount), 0);
-}
-
 function exchangeFields_(type, c) {
   return type === TYPE.transfer
     ? { amount: c.rub, cur: 'RUB', got: c.usd, gotCur: 'USD', rate: c.rate, pair: 'RUB/USD' }
@@ -344,10 +334,10 @@ function expenseFields_(d) {
   return { date: d.date, cat: d.cat, amount: d.amount, cur: d.cur, comment: d.comment, source: d.source, charged, rate: r.rate, pair: r.label };
 }
 
-// Операция → данные формы/диалога (обратно из строк таблицы)
+// Операция → данные формы (обратно из строк таблицы)
 function dataFromOp_(op) {
   const base = { date: op.date, comment: op.comment };
-  // source: '' у старых записей — шаг «Способ оплаты» пропускается, поменять можно через «Исправить»
+  // source: '' — у старых записей без способа оплаты
   if (op.type === TYPE.expense) return Object.assign(base, { amount: op.amount, cur: op.cur, cat: op.cat, source: op.source || '', charged: Number(op.charged) || 0 });
   const children = readOps_().filter(o => o.parent === op.id && o.status === ACTIVE);
   const fee = comment => children.filter(o => o.comment === comment).reduce((s, o) => s + Number(o.amount), 0);
@@ -358,17 +348,3 @@ function dataFromOp_(op) {
     markup: markupFee ? round_(100 * markupFee / (opUsd - markupFee), 2) : 0, // восстанавливаем % из суммы наценки
   });
 }
-
-// Все регулярные платежи по плановому дню и их состояние в месяце (regularState_): due — пора платить, paid — оплачен в этом месяце,
-// later — оплачен раньше, а следующая оплата позже (неежемесячный). Оплата — активный расход с названием платежа в комментарии.
-function regularStates_(month) {
-  const ops = readOps_().filter(o => o.type === TYPE.expense && o.status === ACTIVE && o.comment);
-  return readRegular_().map(p => {
-    const last = ops.filter(o => norm_(o.comment) === norm_(p.name))
-      .reduce((m, o) => (o.date.slice(0, 7) <= month && o.date.slice(0, 7) > m ? o.date.slice(0, 7) : m), '');
-    return Object.assign(p, { state: regularState_(p.period, last, month) });
-  }).sort((a, b) => (Number(a.day) || 99) - (Number(b.day) || 99));
-}
-
-// Список чат-бота: неежемесячный платёж появляется, когда с прошлой оплаты прошёл его период (никогда не оплачивался — сразу)
-function regularList_(month) { return regularStates_(month).filter(p => p.state !== 'later'); }

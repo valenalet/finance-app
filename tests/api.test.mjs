@@ -74,6 +74,7 @@ st = ok('saveOp', { type: 'Расход', data: { date: today, amount: 12, cur: 
 assert.deepEqual(col(ops().find(r => r[0] === st.id), 'Списано с карты', 'Курс'), ['', '']);
 
 // ---------- проверка формы ----------
+const opById = id => ops().find(r => r[O('ID')] === id);
 const good = { date: today, amount: 100, cur: 'THB', source: 'Наличные', cat: 'Продукты' };
 for (const [patch, re] of [
   [{ amount: -5 }, /Сумма/], [{ amount: 0 }, /Сумма/], [{ amount: 'abc' }, /Сумма/], [{ cur: 'EUR' }, /Валюта/],
@@ -94,12 +95,21 @@ assert.deepEqual(col(trFee, 'Тип', 'Категория', 'Сумма', 'Ва�
 assert.equal(st.transferred[month], 50000, 'подсказка «уже переведено за месяц»');
 assert.equal(st.recent.find(o => o.id === trFee[0]), undefined, 'строки-комиссии в «Историю» не попадают');
 
+const trView = st.recent.find(o => o.id === tr).data;
+assert.deepEqual(trView, { date: today, comment: '', rub: 50000, usd: 580, fee: 300 }, 'данные перевода для формы «Исправить»');
+// комиссию убрали при исправлении: её строка отменена, новых нет
+const trRows = ops().length;
+ok('saveOp', { type: 'Перевод', id: tr, data: Object.assign({}, trView, { fee: 0 }) });
+assert.deepEqual([ops().length, col(opById(trFee[0]), 'Статус')[0]], [trRows, 'Отменена']);
+ok('saveOp', { type: 'Перевод', id: tr, data: trView });
+assert.equal(ops().length, trRows + 1, 'вернули комиссию — новая строка');
+
 // ---------- снятие по чеку: три комиссии ----------
 st = ok('saveOp', { type: 'Снятие', data: { date: today, thb: 30000, atm: 250, markup: 5.5, usd: 966.38, op: 956.81, comment: 'krungsri' } });
 const wd = st.id;
 const fees = () => ops().filter(r => r[O('Комиссия к операции')] === wd && r[O('Статус')] === 'Активна').map(r => [r[O('Комментарий')], r[O('Сумма')], r[O('Валюта')]]);
 assert.deepEqual(fees(), [['Access fee банкомата', 250, 'THB'], ['Наценка курса банкомата', 49.88, 'USD'], ['Комиссия банка', 9.57, 'USD']]);
-assert.deepEqual(col(ops().find(r => r[0] === wd), 'Сумма', 'Получено', 'Курс'), [966.38, 30000, 31.0437]);
+assert.deepEqual(col(ops().find(r => r[0] === wd), 'Сумма', 'Получено', 'Курс', 'Пара валют'), [966.38, 30000, 31.0437, 'THB/USD']);
 const wdView = st.recent.find(o => o.id === wd);
 assert.deepEqual(wdView.data, { date: today, comment: 'Krungsri', thb: 30000, usd: 966.38, atm: 250, op: 956.81, markup: 5.5 }, '% наценки восстановлен из суммы');
 
@@ -115,7 +125,7 @@ fail('saveOp', { type: 'Расход', id: 999, data: good }, /нельзя ис
 // ---------- отмена и удаление ----------
 fail('deleteOp', { id: tr }, /только отменённую/);
 st = ok('cancelOp', { id: tr });
-assert.deepEqual(ops().filter(r => r[0] === tr || r[O('Комиссия к операции')] === tr).map(r => r[O('Статус')]), ['Отменена', 'Отменена'], 'отмена вместе с комиссией');
+assert.deepEqual(ops().filter(r => r[0] === tr || r[O('Комиссия к операции')] === tr).map(r => r[O('Статус')]), ['Отменена', 'Отменена', 'Отменена'], 'отмена вместе с комиссией');
 assert.equal(st.recent.find(o => o.id === tr).data, null, 'отменённую не исправляют');
 assert.equal(st.transferred[month], undefined, 'отменённый перевод не считается');
 ok('cancelOp', { id: tr }); // повторное нажатие — без ошибки
@@ -126,6 +136,9 @@ assert.equal(ops().some(r => r[0] === tr || r[O('Комиссия к опера�
 ok('deleteOp', { id: tr }); // уже удалена — без ошибки
 st = ok('saveOp', { type: 'Расход', data: good });
 assert.equal(st.id, lastId + 1, 'ID удалённых не переиспользуются');
+ok('cancelOp', { id: st.id });
+ok('deleteOp', { id: st.id });
+assert.equal(ok('saveOp', { type: 'Расход', data: good }).id, lastId + 2, 'ID удалённой последней записи — тоже');
 
 // ---------- новая категория ----------
 st = ok('saveItem', { list: 'cats', name: '  кофе ', emoji: ' ☕ ' });
@@ -144,6 +157,10 @@ assert.deepEqual(st.deposits.find(x => x.id === dep), { id: dep, name: 'Арен
 fail('addDeposit', { data: { name: '', amount: 10, cur: 'THB', date: today } }, /За что залог/);
 st = ok('returnDeposit', { id: dep });
 assert.deepEqual([st.deposits[0].status, st.deposits[0].returnedAt], ['Возвращён', today]);
+const past = '2001-05-10'; // вне месяца, чтобы не менять статистику ниже
+st = ok('addDeposit', { data: { name: 'мотоцикл', amount: 3000, cur: 'THB', date: past } });
+assert.equal(st.id, dep + 1, 'у второго залога свой ID');
+assert.deepEqual(st.deposits.map(x => x.status), ['Возвращён', 'Внесён']);
 
 // ---------- платёж из списка: обычный расход с названием в комментарии ----------
 const rent = st.regular.find(p => p.name === 'Дача');
@@ -167,7 +184,6 @@ assert.deepEqual(ok('stats', { month: '2001-01' }).cats, []);
 const regs = () => fake.tab('Регулярные платежи').slice(1);
 const R = h => fake.tab('Регулярные платежи')[0].indexOf(h);
 const pay = (comment, extra = {}) => ({ type: 'Расход', data: Object.assign({ date: today, amount: 700, cur: 'THB', source: 'Наличные', cat: 'Связь', comment }, extra) });
-const opById = id => ops().find(r => r[O('ID')] === id);
 const nOps = ops().length;
 fail('saveOp', Object.assign(pay(''), { newRegular: ' ' }), /Название платежа/);
 assert.deepEqual([ops().length, regs().length], [nOps, 8], 'без названия — ни расхода, ни платежа');
@@ -221,5 +237,33 @@ assert.equal(st.cats.some(c => c.name === 'Кафе'), false);
 assert.equal(ops().filter(r => r[O('Категория')] === 'Кафе').length, 2, 'записи остались');
 fail('saveOp', { type: 'Расход', data: Object.assign({}, good, { cat: 'Кафе' }) }, /Категория/, 'удалённую уже не выбрать');
 ok('removeItem', { list: 'cats', name: 'Кафе' }); // уже нет — без ошибки
+
+// ---------- таблицу правят руками ----------
+// плановый день поднимает платёж выше
+regs()[4][R('Плановый день оплаты')] = 5;
+assert.equal(ok('load').regular[0].name, 'Вывоз мусора');
+// тип и статус строчными, списание вписано вручную — курс и пара досчитываются при чтении
+st = ok('saveOp', { type: 'Расход', data: Object.assign({}, good, { source: 'Карта USD' }) });
+const byHand = opById(st.id);
+Object.assign(byHand, { [O('Списано с карты')]: 3, [O('Тип')]: 'расход', [O('Статус')]: 'активна' });
+ok('load');
+assert.deepEqual(col(byHand, 'Курс', 'Пара валют', 'Тип', 'Статус'), [33.3333, 'THB/USD', 'Расход', 'Активна']);
+// колонки переставили, одну переименовали: запись идёт по заголовкам, пропавшая дописывается справа, чужая не трогается
+const before = ok('stats', { month }), all = fake.tab('Операции'), [ia, ib, ic] = [O('Сумма'), O('Дата'), O('Списано с карты')];
+all.forEach(r => { [r[ia], r[ib]] = [r[ib], r[ia]]; });
+all[0][ic] = 'моя колонка';
+assert.deepEqual(ok('stats', { month }), before, 'старые строки читаются после перестановки');
+st = ok('saveOp', { type: 'Расход', data: Object.assign({}, good, { source: 'Карта USD', charged: 7.99 }) });
+const moved = opById(st.id);
+assert.equal(O('Списано с карты'), all[0].length - 1);
+assert.deepEqual(col(moved, 'Сумма', 'Списано с карты'), [100, 7.99]);
+moved[ic] = 'моё';
+ok('cancelOp', { id: st.id });
+assert.deepEqual([moved[ic], ...col(moved, 'Статус', 'Сумма', 'Списано с карты')], ['моё', 'Отменена', 100, 7.99]);
+// пока запрос ждал очереди, другой выдал ID — номер берётся уже после ожидания
+const { LockService } = fake.globals;
+fake.globals.LockService = { getScriptLock: () => ({ waitLock: () => { fake.props.LAST_OP_ID = '500'; }, releaseLock: () => {} }) };
+assert.equal(ok('saveOp', { type: 'Расход', data: good }).id, 501);
+fake.globals.LockService = LockService;
 
 console.log('api: all tests passed (' + month + ')');

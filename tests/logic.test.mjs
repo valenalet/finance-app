@@ -17,6 +17,10 @@ assert.deepEqual(pick(L.parseExpense_('1500р продукты вчера', CATS
 assert.equal(L.parseExpense_('350 кафе 14.11', CATS, T).date, '2026-11-14');
 assert.equal(L.parseExpense_('350 кафе 28.12', CATS, '2026-01-05').date, '2025-12-28');
 assert.equal(L.parseExpense_('350 кафе 31.02', CATS, T).date, null);
+assert.equal(L.parseDate_('сегодня', T), T);
+assert.equal(L.parseDate_('14.11.2025', T), '2025-11-14');
+assert.equal(L.parseNumberToken_('5,5%'), null, 'непонятный хвост — не число');
+assert.equal(L.parseExpense_('350 бат наличные рест', CATS, T).source, 'Наличные');
 assert.equal(L.parseExpense_('350 жилье', CATS, T).cat, 'Жильё');
 assert.equal(L.parseExpense_('200 ресторан', CATS, T).cat, 'Рестораны');
 assert.equal(L.parseExpense_('500 жкх', CATS, T).cat, 'ЖКХ');
@@ -38,9 +42,6 @@ assert.deepEqual(pick(L.parseExpense_('266 бат продукты карта us
 assert.deepEqual(pick(L.parseExpense_('12 usd подписки netflix картой rub 1050', CATS, T), S), { amount: 12, cur: 'USD', cat: 'Подписки', comment: 'netflix', source: 'Карта RUB', charged: 1050 });
 assert.deepEqual(pick(L.parseExpense_('266 продукты карта usd', CATS, T), ['cur', 'source']), { cur: null, source: 'Карта USD' }, '«usd» после «карта» — валюта карты, не покупки');
 assert.deepEqual(pick(L.parseExpense_('350 бат рест карта', CATS, T), ['source', 'comment']), { source: null, comment: '' }, 'карта без валюты — спросим какая');
-assert.equal(L.sourceOf_('Карта USD'), 'Карта USD');
-assert.equal(L.sourceOf_('нал'), 'Наличные');
-assert.equal(L.sourceOf_('карта'), null);
 assert.equal(L.convCur_({ source: 'Карта USD', cur: 'THB' }), 'USD');
 assert.equal(L.convCur_({ source: 'Карта THB', cur: 'THB' }), null);
 assert.equal(L.convCur_({ source: 'карта', cur: 'THB' }), null, 'старое значение без валюты карты');
@@ -71,12 +72,6 @@ const wl = L.parseExchange_('30000 966.38 атм 250', T);
 assert.deepEqual([...wl.nums], [30000, 966.38]);
 assert.equal(wl.fees.atm, 250);
 
-assert.equal(L.regularState_('ежемесячно', '', '2026-11'), 'due');
-assert.equal(L.regularState_('ежемесячно', '2026-10', '2026-11'), 'due');
-assert.equal(L.regularState_('ежемесячно', '2026-11', '2026-11'), 'paid');
-assert.equal(L.regularState_('ежегодно', '2026-03', '2026-11'), 'later');
-assert.equal(L.regularState_('ежегодно', '2025-11', '2026-11'), 'due');
-assert.equal(L.regularState_('Ежеквартально', '2026-09', '2026-11'), 'later', 'регистр периодичности не важен');
 assert.equal(L.canon_('отменена', ['Активна', 'Отменена']), 'Отменена');
 
 assert.equal(L.fmt_(50000), '50 000');

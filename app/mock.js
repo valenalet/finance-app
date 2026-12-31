@@ -2,7 +2,7 @@
 // Таблица живёт в памяти вкладки браузера и пропадает при перезагрузке. ?empty — начать с пустой таблицы
 (function () {
   'use strict';
-  const FILES = ['Logic', 'Sheets', 'Main', 'Api', 'Bot', 'Telegram']; // все файлы apps-script/: в браузере папку не прочитать
+  const FILES = ['Logic', 'Sheets', 'Main', 'Api', 'Telegram']; // все файлы apps-script/: в браузере папку не прочитать
   const ready = (async () => {
     await new Promise((ok, fail) => {
       const s = document.createElement('script');
