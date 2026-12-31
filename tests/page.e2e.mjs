@@ -57,32 +57,37 @@ const toast = async re => {
 const btn = (text, scope = page) => scope.locator('button', { hasText: text }).first();
 const fill = (k, v) => page.fill(`input[data-k="${k}"]`, String(v));
 const calc = () => page.locator('#calc').innerText();
-const enter = (name, p = page) => p.locator('.kinds button', { hasText: name }).click(); // раздел с главной
-const go = async name => { await page.click('[aria-label="На главную"]'); await enter(name); }; // из раздела в раздел — через главную
+const go = (name, p = page) => p.locator('nav button', { hasText: name }).click();
+const more = page.locator('[data-act=hist]'); // «История» под формой
 
 await page.goto(SITE + '/app/');
-await page.locator('.kinds').waitFor();
-// главная: четыре раздела и нижнее меню; в разделе кнопок разделов нет
-assert.deepEqual(await page.locator('.kinds button').evaluateAll(a => a.map(b => b.lastChild.textContent)), ['Расход', 'Пополнение', 'Снятие', 'Залог']);
-assert.equal(await page.locator('nav button').count(), 3);
-assert.equal(await page.locator('#save').count(), 0, 'на главной формы нет');
-assert.ok((await page.locator('.kinds button').first().boundingBox()).y > 150, 'кнопки разделов не у верхнего края');
-assert.equal(await page.evaluate(() => document.documentElement.scrollHeight > innerHeight), false, 'главная без прокрутки');
-if (OUT) await shot('0-home');
-await enter('Расход');
-assert.equal(await page.locator('.kinds').count(), 0, 'в разделе других разделов не видно');
+await page.locator('nav').waitFor();
+// пять кнопок внизу, приложение открыто на «Расходе»; подписи помещаются и на узком экране
+assert.deepEqual(await page.locator('nav button').allInnerTexts(), ['Расход', 'Пополнение', 'Снятие', 'Залог', 'Статистика']);
+assert.equal(await page.locator('nav button.on').innerText(), 'Расход');
+assert.equal(await page.locator('nav svg').count(), 5);
 assert.match(await page.locator('h2').innerText(), /Расход/);
 const h2 = await page.locator('h2').boundingBox();
 assert.ok(Math.abs(h2.x + h2.width / 2 - 375 / 2) < 1, 'название раздела — по центру экрана');
-// начатая форма переживает поход в «Историю»; повторное нажатие на «Запись» — главная
+await page.setViewportSize({ width: 320, height: 760 });
+for (const name of ['Пополнение', 'Снятие', 'Залог', 'Статистика', 'Расход']) { // у открытого раздела подпись жирная
+  await go(name);
+  assert.deepEqual(await page.locator('nav button').evaluateAll(a => a.filter(b => b.scrollWidth > b.clientWidth).map(b => b.textContent)), [], name + ': подпись шире кнопки');
+}
+assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, 'страница не шире экрана');
+if (OUT) await page.screenshot({ path: path.join(OUT, 'finance-0-narrow.png') });
+await page.setViewportSize({ width: 375, height: 760 });
+// начатая форма переживает поход в «Статистику»; другой раздел открывается чистым
 await fill('amount', '5');
 await page.keyboard.press('Enter'); // пока печатаешь, меню скрыто
-await page.click('nav button[data-v="hist"]');
-await page.click('nav button[data-v="add"]');
+await go('Статистика');
+assert.equal(await page.locator('nav button.on').innerText(), 'Статистика');
+await go('Расход');
 assert.equal(await page.inputValue('input[data-k="amount"]'), '5');
-await page.click('nav button[data-v="add"]');
-await enter('Расход');
-assert.equal(await page.inputValue('input[data-k="amount"]'), '', 'с главной — чистая форма');
+await go('Залог');
+assert.equal(await page.inputValue('input[data-k="amount"]'), '', 'в другом разделе — чистая форма');
+await go('Расход');
+assert.equal(await page.inputValue('input[data-k="amount"]'), '');
 if (OUT) await shot('1-form');
 assert.equal(await page.locator('#save').isDisabled(), true, 'пустая форма — «Сохранить» неактивна');
 
@@ -268,16 +273,57 @@ assert.equal(await page.locator('.fixing').count(), 0);
 assert.equal(await page.locator('input[data-k="name"]').count(), 1, 'поле «Название платежа»');
 await btn('Разовый').click();
 
-// история: исправить, отменить, удалить
-await page.click('nav button[data-v="hist"]');
+// история раздела свёрнута, в ней только его записи: исправить, отменить, удалить
+assert.equal(await page.locator('.day').count(), 0, 'свёрнута');
+await more.click();
+assert.equal(await more.innerText(), 'Скрыть историю');
+assert.match(await page.locator('.day').first().innerText(), /^Сегодня, \d\d\.\d\d\.\d{4}$/);
+assert.equal(await page.locator('.item', { hasText: '→' }).count(), 0, 'в расходах нет пополнений и снятий');
 if (OUT) await shot('4-history');
 await page.locator('.item.tap', { hasText: '#11' }).click();
 assert.match(await page.locator('h2').innerText(), /Исправить #11/);
+assert.equal(await more.count(), 0, 'у исправляемой записи истории нет');
 assert.equal(await page.locator('input[data-k="amount"]').inputValue(), '350');
+// закрыл — на том же месте в истории
+await btn('Закрыть').click();
+assert.ok(await page.locator('.item.tap', { hasText: '#11' }).evaluate(e => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }), 'история там же');
+await page.locator('.item.tap', { hasText: '#11' }).click();
+await go('Расход');
+assert.equal(await page.locator('h2', { hasText: 'Исправить' }).count(), 0, 'повторное нажатие на раздел закрывает исправление');
+// статистика уже посчитана; уходим в неё, пока идёт запись, — цифры обновятся
+await go('Статистика');
+await page.locator('text=Итого').waitFor();
+await go('Расход');
+await page.locator('.item.tap', { hasText: '#11' }).click();
 await fill('amount', '400');
+await page.keyboard.press('Enter');
+await page.locator('nav').waitFor(); // меню возвращается с задержкой, а успеть надо до ответа сервера
+await page.click('#save');
+// пока идёт запись, другие разделы неактивны: форма должна остаться, если сервер откажет
+assert.deepEqual(await page.locator('nav button').evaluateAll(a => a.map(b => b.disabled)), [false, true, true, true, false]);
+await go('Статистика');
+await toast(/Исправлено #11/);
+await page.locator('text=Итого').waitFor();
+assert.equal(await page.locator('nav button:disabled').count(), 0);
+await go('Расход');
+await page.locator('.item.tap', { hasText: '#11' }).click();
 await page.click('#save');
 await toast(/Исправлено #11/);
 assert.match(await page.locator('.item', { hasText: '#11' }).innerText(), /400 THB/);
+assert.ok(await page.evaluate(() => scrollY) > 300, 'после сохранения — на том же месте в истории');
+await go('Пополнение');
+await more.click();
+assert.match(await page.locator('.item', { hasText: '#12' }).innerText(), /50 000 RUB → 580 USD/);
+// новые дни сверху; дата исправляемой записи в новую не переходит
+const yesterday = before(today, 1), week = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
+assert.deepEqual(await page.locator('.day').allInnerTexts(), ['Сегодня, ' + short(today), week[new Date(yesterday).getUTCDay()] + ', ' + short(yesterday)]);
+await page.locator('.item.tap[data-v="1"]').click();
+assert.equal(await page.locator('.dates .chip.on').getAttribute('data-v'), yesterday);
+await go('Расход');
+assert.equal(await page.locator('.dates .chip.on').getAttribute('data-v'), today);
+await go('Снятие');
+assert.equal(await page.locator('.day').count(), 0, 'в новом разделе история свёрнута');
+await more.click();
 await page.locator('.item.tap', { hasText: '#14' }).click();
 assert.equal(await page.locator('input[data-k="markup"]').inputValue(), '5.5', 'наценка восстановлена из суммы');
 await btn('Отменить запись').click();
@@ -287,9 +333,15 @@ assert.match(await row.innerText(), /отменена/);
 await btn('Удалить', row).click();
 await toast(/#14 удалена/);
 assert.equal(await page.locator('.item', { hasText: '#14 ·' }).count(), 0);
+// у залога в истории — возвращённые; внесённые — над формой, с «Вернули»
+await go('Залог');
+await more.click();
+assert.match(await page.locator('.day + .card').innerText(), /Аренда квартиры\s+внесён \d\d\.\d\d\s+10 000 THB/);
+assert.doesNotMatch(await page.locator('.day + .card').innerText(), /Байк/);
+if (OUT) await shot('4a-deposit-history');
 
 // статистика
-await page.click('nav button[data-v="stats"]');
+await go('Статистика');
 await page.locator('text=Итого').waitFor();
 const st = await page.locator('main').innerText();
 assert.match(st, /Рестораны\s+750 THB/);
@@ -306,8 +358,8 @@ assert.equal(await page.locator('[aria-label="Следующий месяц"]').
 
 // тёмная тема
 await page.emulateMedia({ colorScheme: 'dark' });
-await page.click('nav button[data-v="add"]');
-assert.equal(await page.locator('.kinds').count(), 1, 'после исправления «Запись» открывает главную');
+await go('Расход');
+if (!(await page.locator('.day').count())) await more.click();
 if (OUT) await shot('6-dark');
 
 // настоящая ветка fetch: без предварительного запроса, через 302, ошибка сервера показана
@@ -324,13 +376,12 @@ const LOAD = await page.evaluate(() => MockApi({ action: 'load', v: 3 }));
 const stale = () => p2.locator('body.stale').count();
 reply = { ok: true, result: LOAD };
 await p2.reload();
-await p2.locator('.kinds').waitFor();
+await p2.locator('#save').waitFor();
 assert.equal(await stale(), 0, 'первый запуск — без кэша, сразу с сервера');
 wait = 2500;
 await p2.reload();
-await p2.locator('.kinds').waitFor();
-assert.equal(await stale(), 1, 'главная из кэша, сервер ещё не ответил');
-await enter('Расход', p2);
+await p2.locator('#save').waitFor();
+assert.equal(await stale(), 1, 'форма из кэша, сервер ещё не ответил');
 assert.ok(await p2.locator('.dates button').first().isDisabled() && await p2.locator('.datepick input').isDisabled(), 'дата неактивна');
 await btn('Наличные', p2).click();
 await p2.locator('button[data-k="cat"]').first().click();
@@ -347,9 +398,56 @@ const next = new Date(Date.parse(LOAD.today + 'T00:00:00Z') + 864e5).toISOString
 reply = { ok: true, result: Object.assign({}, LOAD, { today: next }) };
 await p2.reload();
 await p2.locator('body.stale').waitFor();
-await enter('Расход', p2);
+await p2.click('[data-act=hist]');
+assert.equal(await p2.locator('[data-act=del]').first().isDisabled(), true, 'удалить по данным прошлого запуска нельзя');
 await p2.locator('body:not(.stale)').waitFor();
 assert.equal(await p2.locator('.dates .chip.on').getAttribute('data-v'), next);
+// таблицу правят руками: HTML и длинная ссылка, несуществующая дата, опечатка в типе, залог без статуса
+const odd = structuredClone(LOAD), one = odd.recent.find(o => o.type === 'Расход' && o.data);
+Object.assign(one, { date: '2026-13-45', comment: '<img src=x>https://example.test/' + 'a'.repeat(80) });
+odd.recent.push(Object.assign({}, one, { id: 900, type: 'Росход', date: '', comment: '' }));
+odd.deposits.push({ id: 90, name: 'Шлем', amount: 500, cur: 'THB', status: '', date: '', returnedAt: '' });
+reply = { ok: true, result: odd }; wait = 0;
+await p2.reload();
+await p2.locator('body:not(.stale) #save').waitFor();
+await p2.click('[data-act=hist]');
+assert.equal(await p2.locator('main img').count(), 0, 'HTML из таблицы — просто текст');
+assert.equal(await p2.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, 'длинная ссылка не раздвигает страницу');
+const days = await p2.locator('.day').allInnerTexts();
+assert.ok(days.includes('2026-13-45') && days.includes('Без даты') && !/undefined/.test(days), days.join());
+assert.match(await p2.locator('.item:not(.tap)', { hasText: '#900' }).innerText(), /Росход/, 'запись с опечаткой в типе видна, но не открывается');
+await go('Залог', p2);
+assert.equal(await p2.locator('.item', { hasText: 'Шлем' }).locator('button', { hasText: 'Вернули' }).count(), 1, 'залог без статуса — не возвращённый');
+await p2.click('[data-act=hist]');
+assert.equal(await p2.locator('.day + .card', { hasText: 'Шлем' }).count(), 0);
+// сервер отказал в записи — ввод остаётся, и после похода в статистику тоже
+await go('Расход', p2);
+await p2.click('[data-act=hist]');
+await p2.locator(`.item.tap[data-v="${one.id}"]`).click();
+await p2.fill('input[data-k="amount"]', '777');
+reply = { ok: false, error: 'Таблица занята' };
+await p2.click('#save');
+await p2.locator('#toast', { hasText: 'Таблица занята' }).waitFor();
+await go('Статистика', p2);
+await go('Расход', p2);
+assert.match(await p2.locator('h2').innerText(), new RegExp('Исправить #' + one.id));
+assert.equal(await p2.inputValue('input[data-k="amount"]'), '777');
+// запись отменили в другом месте, а на экране ещё старая строка: нажатие её обновляет, а не ломает форму
+reply = { ok: true, result: Object.assign({}, odd, { recent: odd.recent.map(o => (o.id === one.id ? Object.assign({}, o, { data: null }) : o)) }) }; wait = 1500;
+await p2.reload();
+await p2.locator('body.stale').waitFor();
+await p2.click('[data-act=hist]');
+await p2.focus('input[data-k="comment"]');
+await p2.locator('body:not(.stale)').waitFor();
+await p2.locator(`.item[data-v="${one.id}"]`).click();
+assert.match(await p2.locator('.item', { hasText: '#' + one.id + ' ·' }).innerText(), /отменена/);
+wait = 0;
+// записей нет — нет и кнопки «История»
+await p2.goto(SITE + '/app/?empty');
+await p2.locator('#save').waitFor();
+assert.equal(await p2.locator('[data-act=hist]').count(), 0);
+await p2.goto(SITE + '/app/?api=' + encodeURIComponent(STUB + '/exec'));
+await p2.locator('#save').waitFor();
 // сервер отказал — прошлые данные не показываем и забываем
 reply = { ok: false, error: 'Нет доступа' };
 await p2.reload();

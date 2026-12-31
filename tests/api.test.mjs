@@ -260,6 +260,13 @@ assert.deepEqual(col(moved, 'Сумма', 'Списано с карты'), [100,
 moved[ic] = 'моё';
 ok('cancelOp', { id: st.id });
 assert.deepEqual([moved[ic], ...col(moved, 'Статус', 'Сумма', 'Списано с карты')], ['моё', 'Отменена', 100, 7.99]);
+// у каждого раздела своя история: много расходов не вытесняют редкие пополнения
+const byType = r => r.recent.reduce((m, o) => Object.assign(m, { [o.type]: (m[o.type] || 0) + 1 }), {});
+const rare = ok('saveOp', { type: 'Перевод', data: trView }).id;
+for (let i = 0; i < 31; i++) st = ok('saveOp', { type: 'Расход', data: good });
+assert.equal(byType(st)['Расход'], 30);
+assert.ok(st.recent.some(o => o.id === rare), 'пополнение видно');
+assert.equal(st.recent[0].id, st.id, 'новые — первыми');
 // пока запрос ждал очереди, другой выдал ID — номер берётся уже после ожидания
 const { LockService } = fake.globals;
 fake.globals.LockService = { getScriptLock: () => ({ waitLock: () => { fake.props.LAST_OP_ID = '500'; }, releaseLock: () => {} }) };
