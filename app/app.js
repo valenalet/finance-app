@@ -21,25 +21,36 @@
   const BIN_D = 'M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5M10 10.5v6M14 10.5v6';
   const svg = d => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
   const CAL = svg('M4.5 6.5h15v13h-15zM4.5 10.5h15M8.5 4v4M15.5 4v4');
-  const DOWN = svg('M6 9.5l6 6 6-6'), UP = svg('M6 14.5l6-6 6 6');
-  // Цвет и знак валюты — у карт и у монет. Знак знает браузер; не код валюты (пусто, опечатка в таблице) — без знака
+  const DOWN = svg('M6 9.5l6 6 6-6');
+  // «Вид»: единица в круге и повтор
+  const ONCE = svg('M12 4a8 8 0 1 1 0 16a8 8 0 0 1 0-16M10 9.8l2.3-1.6v7.6');
+  const REPEAT = svg('M5 11a7 7 0 0 1 12.2-4L19.5 9.2M19.5 4.8v4.4h-4.4M19 13a7 7 0 0 1-12.2 4L4.5 14.8M4.5 19.2v-4.4h4.4');
+  // Валюта на картах и монетах: цвет и знак вокруг точки 10,10. Знаки частых валют — линиями: букву iPhone сдвигает с центра на целый пиксель.
+  // Остальные знает браузер, из нескольких букв («CHF») — мельче; не код валюты (пусто, опечатка в таблице) — без знака
+  const CUR = {
+    USD: ['#2f9e6e', 'M12.8 7.9c-.3-1.2-1.4-1.9-2.9-1.9-1.6 0-2.8.8-2.8 2.1 0 1.2.9 1.6 2.8 2 2 .4 3 .8 3 2 0 1.2-1.2 2-3 2-1.6 0-2.8-.7-3.1-2M9.9 4v2M9.9 14.1V16'],
+    RUB: ['#3b7dd8', 'M8 15V5.6h2.8a2.7 2.7 0 0 1 0 5.4H6.1M6.1 13h4.8'],
+    THB: ['#ef8f1f', 'M7.25 6h3.2a2 2 0 0 1 0 4h-3.2zM7.25 10h3.6a2.05 2.05 0 0 1 0 4.1h-3.6zM9.85 4v2M9.85 14.1V16'],
+  };
   const curLook = code => {
+    if (CUR[code]) return [CUR[code][0], `<path class="sign" d="${CUR[code][1]}"/>`];
     let sign = '';
     try { sign = new Intl.NumberFormat('en', { style: 'currency', currency: code, currencyDisplay: 'narrowSymbol' }).formatToParts(0).find(p => p.type === 'currency').value; } catch (e) { /* не код */ }
-    return [{ USD: '#2f9e6e', RUB: '#3b7dd8', THB: '#ef8f1f' }[code] || '#7a8594', sign];
+    const size = Math.min(12, 20 / sign.length);
+    return ['#7a8594', `<text x="10" y="${10 + size * .36}" font-size="${size}">${sign}</text>`];
   };
   // «Чем платил»: 💳 и 💵 из таблицы рисуем сами, валюта карты — из названия. Другой эмодзи показываем как есть
   const payIcon = x => {
     if (x.emoji !== '💳' && x.emoji !== '💵') return '';
     const [color, sign] = curLook(x.emoji === '💳' ? cardCur_(x.name) : '');
     return `<svg class="bank" viewBox="0 0 28 20" aria-hidden="true"><rect x="1" y="1" width="26" height="18" rx="4" fill="${color}"/>` + (x.emoji === '💳'
-      ? `<path d="M1 6h26"/><text x="14" y="16.8">${sign}</text>` : '<circle cx="14" cy="10" r="4"/>') + '</svg>';
+      ? `<path d="M1 6h26"/><g transform="translate(5.5 4.4) scale(.85)">${sign}</g>` : '<circle cx="14" cy="10" r="4"/>') + '</svg>';
   };
-  // Валюта: монета вместо флага и пустого эмодзи, знак из нескольких букв («CHF») мельче. Другой эмодзи показываем как есть
+  // Валюта: монета вместо флага и пустого эмодзи. Другой эмодзи показываем как есть
   const coin = x => {
     if (x.emoji && !/\p{RI}/u.test(x.emoji)) return '';
-    const [color, sign] = curLook(x.name), size = Math.min(12, 20 / sign.length);
-    return `<svg class="coin" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="${color}"/><text x="10" y="${10 + size * .36}" font-size="${size}">${sign}</text></svg>`;
+    const [color, sign] = curLook(x.name);
+    return `<svg class="coin" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="${color}"/>${sign}</svg>`;
   };
   const NUMS = ['amount', 'charged', 'rub', 'usd', 'fee', 'thb', 'atm', 'markup', 'op'];
   // Списки формы — вкладки таблицы (LISTS в Api.js): поле формы, подсказка в названии, слова для сообщения внизу
@@ -196,7 +207,7 @@
     return '';
   }
 
-  const chip = (act, v, label, on, k, aria) => `<button class="chip${on ? ' on' : ''}" data-act="${act}" data-v="${esc(v)}"${k ? ` data-k="${k}"` : ''}${aria ? ` aria-label="${aria}"` : ''}>${label}</button>`;
+  const chip = (act, v, label, on, k, aria, open) => `<button class="chip${on ? ' on' : ''}" data-act="${act}" data-v="${esc(v)}"${k ? ` data-k="${k}"` : ''}${aria ? ` aria-label="${aria}"` : ''}${open == null ? '' : ` aria-expanded="${open}"`}>${label}</button>`;
   const shown = v => (v === 0 || v == null ? '' : String(v)); // 0 в необязательном поле — пустое поле
   // ✓ справа в поле: прячет клавиатуру, у цифровой клавиатуры iPhone своей «Готово» нет. В неактивном поле ничего не делает
   const done = input => `<span class="inp">${input}<button class="done" data-act="done" tabindex="-1" aria-label="Готово">✓</button></span>`;
@@ -205,13 +216,13 @@
   // кнопки списка — одни значки. Режим «Изменить» выключается повторным нажатием на ✎, нажатием на ＋ или сам после «Сохранить»/«Удалить»
   const tools = (key, add) => '<span class="tools">' + add + chip('fix', key, svg(PEN_D), S.fix === key, '', 'Изменить') + '</span>';
 
-  // Списки, кроме валют, сворачиваются: выбрали пункт — остаётся одна его плитка, нажатие на неё открывает список
+  // Списки, кроме валют, сворачиваются: выбрали пункт — остаётся одна его плитка, нажатие на неё или на стрелку рядом открывает список
   const single = (key, items) => key !== 'curs' && S.fix !== key && !S.open[key] && items.find(x => x.on);
-  // Пункты списка — { v, label, on }, btns — его кнопки в конце. Открытый — три ряда, остальное прокруткой
+  // Пункты списка — { v, label, on }, btns — его кнопки в конце. Стрелка — отдельной кнопкой, чтобы плитка не меняла размер
   function chips(key, items, act, k, btns) {
     const fix = S.fix === key, one = single(key, items);
-    return `<div class="chips${one || key === 'curs' ? '' : ' roll'}${fix ? ' fixing' : ''}" data-list="${key}">` +
-      (one ? chip('unfold', key, one.label + DOWN, true) : items.map(x => chip(act, x.v, x.label, x.on, k)).join('') + btns) + '</div>';
+    return `<div class="chips${fix ? ' fixing' : ''}" data-list="${key}">` +
+      (one ? chip('unfold', key, one.label, true) + chip('unfold', key, DOWN, false, '', 'Показать список') : items.map(x => chip(act, x.v, x.label, x.on, k)).join('') + btns) + '</div>';
   }
 
   // Список из таблицы с «＋» и «✎»: в режиме «Изменить» нажатие открывает пункт в редакторе. bare — без кнопок
@@ -233,15 +244,18 @@
   const wday = iso => (/^\d{4}-\d\d-\d\d$/.test(iso || '') ? new Date(iso).getUTCDay() : NaN); // NaN — в таблицу вписали не дату
   const ru = (iso, opts) => new Date(iso).toLocaleDateString('ru', Object.assign({ timeZone: 'UTC' }, opts));
 
-  // Календарь и шесть дней, сегодня справа; выбранный не из них — на месте самого старого. Календарь — прозрачное поле даты
-  // поверх кнопки, в нём всегда выбранная дата: закрыл, не выбрав, — она прежняя, а любая другая приходит в change
-  function dateRow(label) {
+  // Месяц и год выбранного дня, справа «сегодня» или «вчера», под ними календарь и шесть дней, сегодня справа; выбранный не из них — на месте самого старого.
+  // Полная дата — в подписях кнопок для экранного диктора. Календарь — прозрачное поле даты поверх кнопки, в нём всегда выбранная дата:
+  // закрыл, не выбрав, — она прежняя, а любая другая приходит в change
+  function dateRow() {
     const t = S.d.today, v = S.f.date, days = [5, 4, 3, 2, 1, 0].map(n => shiftIso_(t, -n)), far = !days.includes(v), ok = wday(v) >= 0;
-    const title = d => (d === t ? 'Сегодня' : d === days[4] ? 'Вчера' : cap_(ru(d, { weekday: 'long' }))) + ', ' + ru(d, { day: 'numeric', month: 'long' }) +
+    const near = d => (d === t ? 'сегодня' : d === days[4] ? 'вчера' : '');
+    const title = d => cap_(near(d) || ru(d, { weekday: 'long' })) + ', ' + ru(d, { day: 'numeric', month: 'long' }) +
       (d === v && far && d.slice(0, 4) !== t.slice(0, 4) ? ' ' + d.slice(0, 4) : ''); // у шести дней года нет и 1 января: «Вчера, 31 декабря»
     if (far && ok) days[0] = v;
-    return `<div class="lab"><label>${label}</label><b>${ok ? title(v) : esc(v) || 'Без даты'}</b></div><div class="week">` +
-      `<div class="chip datepick">${CAL}<input type="date" data-k="date" value="${esc(v)}" aria-label="Календарь"></div>` +
+    const [month, year] = ok ? monthTitle_(v).split(' ') : [esc(v) || 'Без даты', ''];
+    return `<div class="lab"><b>${month} <span>${year}</span></b><em>${near(v)}</em></div><div class="week">` +
+      `<div class="chip datepick">${CAL}<input type="date" data-k="date" value="${esc(v)}" aria-label="Выбрать дату в календаре"></div>` +
       days.map(d => chip('set', d, `<small>${WD[wday(d)]}</small>${Number(d.slice(8))}`, d === v, 'date', title(d))).join('') + '</div>';
   }
 
@@ -251,8 +265,8 @@
   // «Вид»: у регулярного — блок с платежами, выбрали — в нём одна плитка
   function kindHtml() {
     const items = S.d.regular.map(p => ({ v: p.id, label: `<span>${esc(emoji(p.cat) + p.name)}</span>` + (p.plan ? '<b>' + esc(money(p.plan, p.cur)) + '</b>' : ''), on: S.pick === p.id }));
-    return '<label>Вид</label><div class="chips">' + chip('mode', '', 'Разовый', !S.reg) +
-      chip('mode', '1', '<span>Регулярный</span>' + (!S.reg ? DOWN : single('regular', items) ? '' : UP), S.reg) + '</div>' +
+    return '<label>Вид</label><div class="chips">' + chip('mode', '', ONCE + '<span>Разовый</span>', !S.reg) +
+      chip('mode', '1', REPEAT + '<span>Регулярный</span>', S.reg, '', '', S.reg && !single('regular', items)) + '</div>' +
       (S.reg ? '<div class="panel">' + chips('regular', items, 'reg', '', tools('regular', chip('reg', 'new', '＋', S.pick === 'new', '', 'Добавить'))) + '</div>' : '');
   }
 
@@ -302,7 +316,7 @@
           `<button id="save" class="btn" data-act="saveReg"${S.busy || !complete() ? ' disabled' : ''}>Сохранить</button>` +
           '<button class="btn danger" data-act="unreg">Удалить</button>';
       }
-      h += dateRow('Дата') + field('amount', 'Сумма') + '<div style="margin-top:8px">' + list('curs') + '</div>' +
+      h += dateRow() + field('amount', 'Сумма') + '<div style="margin-top:8px">' + list('curs') + '</div>' +
         (S.edit ? '' : kindHtml()) + (S.pick === 'new' ? text('name', 'Название платежа', 'например, Интернет', 60) : '') +
         '<label>Чем платил</label>' + list('sources') +
         (card ? field('charged', 'Списано с карты, ' + card) : '') +
@@ -310,11 +324,11 @@
         text('comment', 'Комментарий', 'Необязательно') + '</div>';
     }
     if (k === 'Перевод') {
-      h += '<div class="card">' + dateRow('Дата') + '<div class="grid2">' + field('rub', 'Перевёл, RUB') + field('usd', 'Пришло, USD') + '</div>' +
+      h += '<div class="card">' + dateRow() + '<div class="grid2">' + field('rub', 'Перевёл, RUB') + field('usd', 'Пришло, USD') + '</div>' +
         field('fee', 'Комиссия, RUB', '0') + text('comment', 'Комментарий', 'Необязательно') + '</div>';
     }
     if (k === 'Снятие') {
-      h += '<div class="card">' + dateRow('Дата') + '<div class="grid2">' + field('thb', 'Выдано, THB') + field('atm', 'Access fee, THB', '0') +
+      h += '<div class="card">' + dateRow() + '<div class="grid2">' + field('thb', 'Выдано, THB') + field('atm', 'Access fee, THB', '0') +
         field('markup', 'Mark-up, %', 'нет') + field('op', 'Total amount, USD', 'нет') + '</div>' +
         '<div class="hint" style="margin-top:6px">Mark-up и total amount — с чека, если банкомат сам перевёл в USD</div>' +
         field('usd', 'Списано с карты всего, USD') + text('comment', 'Комментарий', 'Необязательно') + '</div>';
@@ -327,7 +341,7 @@
           `<button class="btn small ghost" data-act="returned" data-v="${x.id}">Вернули</button></div>`).join('') + '</div>';
       }
       h += '<div class="card"><h3>Новый залог</h3>' + text('name', 'За что', 'аренда квартиры') + field('amount', 'Сумма') +
-        '<div style="margin-top:8px">' + list('curs') + '</div>' + dateRow('Когда внёс') + '</div>';
+        '<div style="margin-top:8px">' + list('curs') + '</div>' + '<label>Когда внёс</label>' + dateRow() + '</div>';
     }
     h += `<div id="calc" class="calc hint">${calcText()}</div>`;
     h += `<button id="save" class="btn" data-act="save"${S.busy || !complete() ? ' disabled' : ''}>Сохранить</button>`;
@@ -490,7 +504,8 @@
       const p = id === 'new' ? null : S.d.regular.find(x => x.id === Number(id));
       if (p && S.fix === 'regular') {
         Object.assign(S, { pick: p.id, ed: null, f: { name: p.name, amount: p.plan || '', cur: p.cur, cat: p.cat } });
-        return render();
+        render();
+        return toView($app.querySelector('[data-k=name]'));
       }
       if (S.fix === 'regular') endFix(); // ＋ из режима «Изменить» — выйти из него
       if (p && p.id === S.pick) return fold('regular', false); // тот же платёж: введённое не трогаем
@@ -529,7 +544,7 @@
       render();
       reveal(key); // у платежей поля расхода над списком пропадают и возвращаются
     },
-    item: (name, key) => { const x = S.d[key].find(y => y.name === name); S.ed = { key, old: x.name, name: x.name, emoji: x.emoji }; render(); },
+    item: (name, key) => { const x = S.d[key].find(y => y.name === name); S.ed = { key, old: x.name, name: x.name, emoji: x.emoji }; render(); toView(document.getElementById('ed-name')); },
     saveItem: () => {
       const ed = S.ed, L = LISTS[ed.key];
       run(async () => {
@@ -595,24 +610,18 @@
     done: () => document.activeElement.blur(),
   };
 
-  // Список прокручен не до конца — у этого края он тает
-  const fade = el => { el.classList.toggle('up', el.scrollTop > 0); el.classList.toggle('down', el.scrollTop + el.clientHeight < el.scrollHeight - 1); };
-  document.addEventListener('scroll', e => e.target.classList?.contains('roll') && fade(e.target), true);
-
-  // Список открылся или свернулся: выбранный пункт и сам список — на экране. Если они и так видны, страница стоит на месте
+  // Если el и так на экране, страница стоит на месте
+  const toView = el => el?.scrollIntoView({ block: 'nearest' });
+  // Список открылся или свернулся: на экране выбранный пункт, а если его нет — начало списка. Конец длинного списка листают
   function reveal(key) {
     const el = $app.querySelector(`[data-list=${key}]`);
-    el?.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
-    el?.scrollIntoView({ block: 'nearest' });
+    toView(el?.querySelector('.on') || el?.firstElementChild);
   }
   function fold(key, open) { S.open[key] = open; render(); reveal(key); }
 
   // Экран по состоянию S — в el: это $app или предыдущий экран под смахиванием. scroller — что прокручивать
   function draw(el, scroller) {
-    const y = {};
-    el.querySelectorAll('.roll').forEach(x => (y[x.dataset.list] = x.scrollTop));
     el.innerHTML = S.tab === 'stats' ? statsHtml() : formHtml();
-    el.querySelectorAll('.roll').forEach(x => { x.scrollTop = y[x.dataset.list] || 0; fade(x); });
     if (S.busy) el.querySelectorAll('button').forEach(b => (b.disabled = true));
     else if (S.stale) el.querySelectorAll(STALE).forEach(b => (b.disabled = true));
     if (S.y == null || S.edit || S.view || S.tab !== 'add') return;

@@ -39,9 +39,11 @@
   h2 { margin: 0; font-size: 20px; line-height: 26px; }
   h3 { margin: 0 0 6px; font-size: 15px; }
   label { display: block; margin: 12px 0 6px; color: var(--hint); font-size: 13px; line-height: 18px; }
-  .lab { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin: 12px 0 6px; } /* «Дата» и справа выбранная */
-  .lab label { flex: none; margin: 0; }
-  .lab b { font-weight: 600; text-align: right; }
+  .lab { display: flex; justify-content: space-between; align-items: baseline; margin: 12px 0 6px; font-size: 17px; } /* месяц и год выбранного дня, справа «сегодня» или «вчера» */
+  .lab b { font-weight: 600; }
+  .lab span { font-weight: 400; opacity: .55; }
+  .lab em { color: var(--hint); font-size: 13px; line-height: 1; font-style: normal; } /* не выше месяца: иначе дни под ним сдвигались бы */
+  label + .lab { margin-top: 0; }
   .card > :is(label, .lab):first-child { margin-top: 0; }
   /* 17px: при шрифте меньше 16 iPhone увеличивает страницу, когда встаёшь в поле */
   input { width: 100%; min-height: 44px; padding: 10px 12px; border: 0; border-radius: 10px; background: var(--field); color: var(--text); font-family: inherit; font-size: 17px; line-height: 22px; }
@@ -50,30 +52,28 @@
   .chip { min-height: 40px; padding: 0 12px; border-radius: 20px; background: var(--field); white-space: nowrap; }
   .chip.on { background: var(--btn); color: var(--btn-text); }
   .chip b { font-weight: 600; }
-  .chips > .chip { display: flex; align-items: center; gap: 6px; max-width: 100%; }
+  .chips > .chip { display: flex; align-items: center; gap: 6px; max-width: calc(100% - 46px); } /* справа от самой длинной плитки — место для стрелки */
   .chips > .chip > span { overflow: hidden; text-overflow: ellipsis; }
-  .chips { scroll-margin: 8px 0 calc(90px + env(safe-area-inset-bottom)); } /* reveal: не под нижним меню */
+  .chips .chip, .tools { scroll-margin: 8px 0 calc(90px + env(safe-area-inset-bottom)); } /* reveal: не под нижним меню */
+  [data-k=name], #ed-name { scroll-margin-bottom: 240px; } /* toView: видно и то, что под названием, — сумму или «Сохранить» */
   /* «Вид»: блок с платежами, уголок — под серединой кнопки «Регулярный» */
   .panel { margin-top: 12px; padding: 10px 12px 12px; border-radius: 14px; background: var(--soft); }
   .panel .chips > .chip:not(.on) { background: var(--card); }
   .panel + .hint { margin-top: 10px; }
   .chips:has(+ .panel) > .on { position: relative; }
   .chips:has(+ .panel) > .on::after { content: ''; position: absolute; top: calc(100% + 4px); left: calc(50% - 9px); width: 18px; height: 8px; background: var(--soft); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
-  .roll { max-height: 158px; overflow-y: auto; scroll-padding: 23px 0; scrollbar-width: none; /* три ряда и край четвёртого */
-    -webkit-mask: linear-gradient(transparent, #000 var(--up, 0px), #000 calc(100% - var(--down, 0px)), transparent); }
-  .roll.up { --up: 22px; }
-  .roll.down { --down: 22px; }
   .bank { width: 19px; height: 14px; margin-right: 4px; vertical-align: -2px; fill: none; stroke: #fff; stroke-width: 1.6; }
   .bank rect { stroke-opacity: .7; }
-  .bank path { stroke-opacity: .45; stroke-width: 2.4; }
-  .bank text { fill: #fff; stroke: none; font-size: 11px; font-weight: 700; text-anchor: middle; }
+  .bank > path { stroke-opacity: .45; stroke-width: 2.4; }
   .coin { width: 18px; height: 18px; margin-right: 5px; vertical-align: -4px; }
   .coin circle { stroke: #fff; stroke-opacity: .7; stroke-width: 1.4; }
-  .coin text { fill: #fff; font-weight: 700; text-anchor: middle; }
+  :is(.bank, .coin) text { fill: #fff; stroke: none; font-weight: 700; text-anchor: middle; }
+  .sign { fill: none; stroke: #fff; stroke-width: 1.7; }
   .tools { display: flex; gap: 2px; } /* ＋ и ✎ переносятся на новую строку вместе */
   .chip:is([data-act=add], [data-act=fix], [data-v=new]) { min-width: 40px; padding: 0; font-size: 20px; }
   .chip:is([data-act=add], [data-act=fix], [data-v=new]):not(.on) { background: none; color: var(--btn); } /* кнопки списка, а не его пункты */
-  .fixing > .chip { box-shadow: inset 0 0 0 1.5px var(--btn); } /* режим «Изменить»: нажатие открывает пункт */
+  .chips > [data-act=unfold]:not(.on) { width: 40px; padding: 0; color: var(--btn); } /* стрелка у выбранного пункта */
+  .fixing > .chip, .week > :last-child:not(.on) { box-shadow: inset 0 0 0 1.5px var(--btn); } /* режим «Изменить»: нажатие открывает пункт; и сегодняшний день, когда выбран другой */
   .week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; } /* календарь и шесть дней */
   .week .chip { min-width: 0; min-height: 48px; padding: 0; border-radius: 13px; font-size: 17px; }
   .week small { display: block; font-size: 11px; line-height: 13px; opacity: .65; }
@@ -140,7 +140,8 @@
   :is(h2, .item) .ic { width: 24px; height: 24px; margin-right: 6px; vertical-align: -5px; color: var(--btn); }
   .item .ic { width: 20px; height: 20px; }
   :is(.chip, .tool) .ic { display: block; width: 19px; height: 19px; margin: auto; }
-  .chips > .chip > .ic { flex: none; width: 16px; height: 16px; margin: 0 -3px 0 0; stroke-width: 2.2; }
+  [data-act=unfold] > .ic { width: 18px; height: 18px; stroke-width: 2.2; }
+  [data-act=mode] > .ic { flex: none; width: 17px; height: 17px; margin: 0 0 0 -2px; stroke-width: 1.9; }
   .datepick .ic { width: 22px; height: 22px; color: var(--btn); }
   nav .on .ic { stroke-width: 2; }
   nav .on .fill { fill: currentColor; fill-opacity: .16; }
@@ -167,7 +168,7 @@
 <nav hidden aria-label="Разделы"></nav>
 <div id="toast" hidden></div>
 <!-- Logic.js — тот же файл, что на сервере: курсы и комиссии считаются одинаково. ?v= менять при каждой выкладке, иначе Telegram возьмёт старое из кэша -->
-<script src="../apps-script/Logic.js?v=21"></script>
-<script src="app.js?v=21"></script>
+<script src="../apps-script/Logic.js?v=22"></script>
+<script src="app.js?v=22"></script>
 </body>
 </html>
