@@ -56,7 +56,16 @@ const toast = async re => {
   catch (e) { await shot('fail'); throw new Error('снимок в ' + (OUT || os.tmpdir()) + '; нет подсказки ' + re + '; на экране: ' + await page.locator('#toast').innerText() + ' | ' + errors.join('; ')); }
   await page.locator('#toast').evaluate(t => (t.hidden = true));
 };
-const unfold = (key, p = page) => p.click(`.on[data-act=unfold][data-v=${key}]`); // нажать на плитку, оставшуюся от списка
+const unfold = (key, p = page) => p.click(`[data-act=unfold][data-v=${key}]`); // стрелка рядом с плиткой, оставшейся от списка
+const light = async loc => { if (!(await loc.evaluate(e => e.classList.contains('on')))) await loc.click(); }; // нажать на выбранное — сбросить
+const cal = (p = page) => p.locator('.week > button[data-act=cal]'), turn = (n, p = page) => p.click(`[data-act=turn][data-v="${n}"]`);
+// Выбрать день в календаре: открыть и долистать до его месяца
+const pickDay = async (iso, p = page) => {
+  await cal(p).click();
+  const no = d => d.slice(0, 4) * 12 + Number(d.slice(5, 7)), far = no(iso) - no(await p.locator('.days [data-v]').first().getAttribute('data-v'));
+  for (let i = 0; i < Math.abs(far); i++) await turn(Math.sign(far), p);
+  await p.click(`.days [data-v="${iso}"]`);
+};
 const btn = (text, scope = page) => scope.locator('button', { hasText: text }).first();
 const fill = (k, v) => page.fill(`input[data-k="${k}"]`, String(v));
 const calc = () => page.locator('#calc').innerText();
@@ -115,43 +124,143 @@ if (OUT) await shot('1-form');
 assert.equal(await page.locator('#save').isDisabled(), true, 'пустая форма — «Сохранить» неактивна');
 
 // дата: сверху месяц и год выбранного дня и «сегодня» или «вчера», под ними календарь и шесть дней, сегодня справа. Полная дата — в подписи кнопки дня, для экранного диктора
-const dateIn = page.locator('input[type=date]'), chosenDate = (p = page) => p.locator('.week .chip.on'), month = (p = page) => p.locator('.lab b').innerText();
+const chosenDate = (p = page) => p.locator('.week .chip.on'), month = (p = page) => p.locator('.card > .lab b').innerText();
 const dated = async (p = page) => [await month(p), await p.locator('.lab em').innerText(), await chosenDate(p).getAttribute('aria-label')];
 const framed = (p = page) => p.locator('.week > *').evaluateAll(a => a.filter(e => /inset/.test(getComputedStyle(e).boxShadow)).map(e => e.dataset.v)); // дни с рамкой
-const strip = (p = page) => p.locator('.week button').evaluateAll(a => a.map(b => b.innerText.replace(/\s+/, ' ')));
+const strip = (p = page) => p.locator('.week > [data-act=set]').evaluateAll(a => a.map(b => b.innerText.replace(/\s+/, ' ')));
 const today = await chosenDate().getAttribute('data-v');
 const before = (iso, n) => new Date(Date.parse(iso) - n * 864e5).toISOString().slice(0, 10);
 const short = iso => iso.split('-').reverse().join('.');
 assert.deepEqual([today, await strip(), await dated()], ['2026-12-15', ['чт 10', 'пт 11', 'сб 12', 'вс 13', 'пн 14', 'вт 15'], ['Декабрь 2026', 'сегодня', 'Сегодня, 15 декабря']]);
 assert.deepEqual(await page.locator('.lab b, .lab span').evaluateAll(a => a.map(e => [e.textContent, getComputedStyle(e).fontWeight, getComputedStyle(e).opacity])), [['Декабрь 2026', '600', '1'], ['2026', '400', '0.55']], 'месяц жирный, год бледный');
-assert.equal(await dateIn.getAttribute('aria-label'), 'Выбрать дату в календаре');
 assert.deepEqual(await framed(), [], 'выбрано «Сегодня» — рамки нет');
 const weekAt = await page.locator('.week').boundingBox();
-assert.equal(await page.locator('.week > .datepick:first-child svg').count(), 1, 'слева — кнопка календаря');
-// календарь открыли и закрыли — дата прежняя, само поле не перерисовано: иначе календарь на iPhone закрылся бы сразу
-assert.equal(await dateIn.inputValue(), today, 'в календаре — выбранная дата');
-await dateIn.evaluate(e => { window.picker = e; e.focus(); });
-assert.equal(await page.evaluate(() => picker === document.activeElement), true);
-await dateIn.evaluate(e => e.blur());
-assert.deepEqual([await dated(), await chosenDate().getAttribute('data-v'), await page.evaluate(() => picker.isConnected)], [['Декабрь 2026', 'сегодня', 'Сегодня, 15 декабря'], today, true]);
+assert.equal(await page.locator('.week > [data-act=cal]:first-child svg').count(), 1, 'слева — кнопка календаря');
 await page.locator(`.week [data-v="${before(today, 1)}"]`).click();
-assert.deepEqual([await dated(), await dateIn.inputValue()], [['Декабрь 2026', 'вчера', 'Вчера, 14 декабря'], before(today, 1)]);
+assert.deepEqual(await dated(), ['Декабрь 2026', 'вчера', 'Вчера, 14 декабря']);
 await page.locator(`.week [data-v="${before(today, 2)}"]`).click();
 assert.deepEqual(await dated(), ['Декабрь 2026', '', 'Воскресенье, 13 декабря']);
 assert.deepEqual(await framed(), [today], 'выбран другой день — сегодняшний в рамке');
 assert.deepEqual(await page.locator('.week').boundingBox(), weekAt, 'дни не сдвигаются, когда «сегодня» пропадает');
 // из календаря, раньше шести дней — вместо самого старого
-await dateIn.fill(before(today, 40));
+await pickDay(before(today, 40));
 assert.deepEqual([await strip(), await dated()], [['чт 5', 'пт 11', 'сб 12', 'вс 13', 'пн 14', 'вт 15'], ['Ноябрь 2026', '', 'Четверг, 5 ноября']]);
-assert.deepEqual([await chosenDate().count(), await chosenDate().getAttribute('data-v'), await dateIn.inputValue()], [1, before(today, 40), before(today, 40)]);
-assert.equal(await page.locator('.week > .datepick:first-child svg').count(), 1, 'кнопка календаря видна и теперь');
+assert.deepEqual([await chosenDate().count(), await chosenDate().getAttribute('data-v')], [1, before(today, 40)]);
+assert.equal(await page.locator('.week > [data-act=cal]:first-child svg').count(), 1, 'кнопка календаря видна и теперь');
 if (OUT) await shot('1a-date');
-await dateIn.fill('');
-assert.deepEqual(await dated(), ['Ноябрь 2026', '', 'Четверг, 5 ноября'], '«Очистить» в календаре — дата прежняя');
-await dateIn.fill('2025-12-30');
+await pickDay('2025-12-30');
 assert.deepEqual(await dated(), ['Декабрь 2025', '', 'Вторник, 30 декабря 2025'], 'другой год');
 await page.locator(`.week [data-v="${today}"]`).click();
 assert.deepEqual([(await strip())[0], await month(), await framed()], ['чт 10', 'Декабрь 2026', []], 'выбрано «Сегодня» — снова шесть последних дней');
+
+// календарь: окно под кнопкой, шириной с полосу дней; дни и форма стоят на месте
+const shownMonth = (p = page) => p.locator('.cal .lab b').innerText();
+const box = page.locator('.cal > div'), expanded = () => cal().getAttribute('aria-expanded');
+const amountAt = () => page.locator('input[data-k="amount"]').boundingBox();
+const amountWas = await amountAt();
+assert.deepEqual([await cal().getAttribute('aria-label'), await expanded(), await box.count()], ['Выбрать дату в календаре', 'false', 0]);
+await cal().click();
+assert.deepEqual([await expanded(), await shownMonth(), await page.locator('.days small').allInnerTexts()], ['true', 'Декабрь 2026', ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс']]);
+assert.deepEqual([await page.locator('.week').boundingBox(), await amountAt()], [weekAt, amountWas], 'ничего не сдвинулось');
+const boxAt = await box.boundingBox();
+assert.deepEqual([boxAt.x, boxAt.width, boxAt.y > weekAt.y + weekAt.height], [weekAt.x, weekAt.width, true]);
+// каждый день — под своим днём недели; число, подпись, выбранный и сегодняшний
+const grid = () => page.locator('.days').evaluate(e => {
+  const left = [...e.querySelectorAll('small')].map(x => Math.round(x.getBoundingClientRect().left));
+  return [...e.querySelectorAll('button')].map(b => [b.dataset.v, Number(b.innerText), left.indexOf(Math.round(b.getBoundingClientRect().left))]);
+});
+const wholeMonth = (ym, n) => Array.from({ length: n }, (_, i) => { const d = ym + '-' + String(i + 1).padStart(2, '0'); return [d, i + 1, (new Date(d).getUTCDay() + 6) % 7]; });
+const dayName = iso => page.locator(`.days [data-v="${iso}"]`).getAttribute('aria-label');
+const calLooks = () => page.locator('.days button').evaluateAll(a => [a.filter(b => b.classList.contains('on')), a.filter(b => /inset/.test(getComputedStyle(b).boxShadow))].map(x => x.map(b => b.dataset.v).join()));
+assert.deepEqual(await grid(), wholeMonth('2026-12', 31));
+assert.deepEqual([await calLooks(), await dayName(today), await dayName('2026-12-14'), await dayName('2026-12-20')], [[today, ''], 'Сегодня, 15 декабря', 'Вчера, 14 декабря', 'Воскресенье, 20 декабря']);
+assert.deepEqual(await page.locator('[data-act=turn]').evaluateAll(a => a.map(b => b.getAttribute('aria-label'))), ['Предыдущий месяц', 'Следующий месяц']);
+// нажали внутри, но не на кнопку — открыт; стрелки листают, год меняется сам, дата прежняя
+await page.locator('.days small').first().click();
+await turn(1);
+assert.deepEqual([await shownMonth(), await grid(), await dayName('2027-01-15'), await calLooks()], ['Январь 2027', wholeMonth('2027-01', 31), 'Пятница, 15 января 2027', ['', '']]);
+await turn(1);
+assert.deepEqual([await shownMonth(), await grid()], ['Февраль 2027', wholeMonth('2027-02', 28)]);
+for (let i = 0; i < 3; i++) await turn(-1);
+assert.deepEqual([await shownMonth(), await grid(), await month()], ['Ноябрь 2026', wholeMonth('2026-11', 30), 'Декабрь 2026']);
+if (OUT) await shot('1b-calendar');
+await page.click('.days [data-v="2026-11-12"]');
+assert.deepEqual([await expanded(), await box.count(), await dated()], ['false', 0, ['Ноябрь 2026', '', 'Четверг, 12 ноября']], 'выбрал день — закрылся');
+await cal().click();
+assert.deepEqual([await shownMonth(), await calLooks()], ['Ноябрь 2026', ['2026-11-12', '']], 'открыт месяц выбранного дня');
+await turn(1);
+assert.deepEqual(await calLooks(), ['', today], 'сегодняшний — в рамке');
+await page.click(`.days [data-v="${today}"]`);
+for (const again of [() => chosenDate().click(), () => pickDay(today)]) {
+  await again();
+  assert.deepEqual([await box.count(), await dated()], [0, ['Декабрь 2026', 'сегодня', 'Сегодня, 15 декабря']], 'дату повторное нажатие не сбрасывает');
+}
+// закрывается нажатием мимо — и ничего не нажимает, — ещё раз на кнопку, Escape, в меню внизу
+const over = async loc => { const a = await loc.boundingBox(); await page.mouse.click(a.x + a.width / 2, a.y + a.height / 2); };
+for (const [what, at] of [['день', page.locator('.week > [data-act=set]').first()], ['категория', page.locator('[data-k=cat]', { hasText: 'Связь' })], ['кнопка', cal()]]) {
+  await cal().click();
+  await over(at);
+  assert.deepEqual([await box.count(), await chosenDate().getAttribute('data-v'), await page.locator('[data-k=cat].on').count()], [0, today, 0], 'нажали мимо: ' + what);
+}
+await page.setViewportSize({ width: 375, height: 1000 });
+await cal().click();
+await over(page.locator('input[data-k="comment"]'));
+assert.deepEqual([await box.count(), await page.evaluate(() => document.activeElement.tagName)], [0, 'BODY'], 'и в поле не встаёт');
+await page.setViewportSize({ width: 375, height: 760 });
+for (const name of ['Расход', 'Статистика', 'Расход', 'Снятие', 'Расход']) {
+  if (await cal().count()) await cal().click();
+  await go(name);
+  assert.deepEqual([await box.count(), await page.locator('nav .on').innerText()], [0, name], 'меню внизу закрывает календарь и работает сразу');
+}
+// с клавиатуры: фокус остаётся на стрелке, Escape возвращает его на кнопку календаря; нажали другую кнопку формы — закрылся
+const focused = () => page.evaluate(() => document.activeElement.getAttribute('aria-label'));
+await cal().focus();
+await page.keyboard.press('Enter');
+assert.deepEqual([await box.count(), await focused()], [1, 'Выбрать дату в календаре']);
+await page.keyboard.press('Tab');
+await page.keyboard.press('Enter');
+await page.keyboard.press('Enter');
+assert.deepEqual([await shownMonth(), await focused()], ['Октябрь 2026', 'Предыдущий месяц']);
+await page.keyboard.press('Escape');
+assert.deepEqual([await box.count(), await focused(), (await dated())[0]], [0, 'Выбрать дату в календаре', 'Декабрь 2026']);
+await page.keyboard.press('Enter');
+await page.locator('[data-k=cur][data-v=USD]').focus();
+await page.keyboard.press('Enter');
+assert.deepEqual([await box.count(), await page.locator('[data-k=cur].on').innerText()], [0, 'USD']);
+await btn('THB').click();
+// день выбрали с клавиатуры — фокус на нём; выбранное слышно и экранному диктору
+const dayOn = page.locator('.week > .on[aria-pressed=true]'), dayIs = await dayOn.getAttribute('aria-label');
+await dayOn.focus();
+await page.keyboard.press('Enter');
+assert.equal(await focused(), dayIs);
+// узкий экран: ничего не обрезано, кнопки не ниже 40px
+await page.setViewportSize({ width: 320, height: 760 });
+await cal().click();
+await turn(-1);
+assert.deepEqual(await page.locator('.cal button, .cal b, .days small').evaluateAll(a => a.filter(b => b.scrollWidth > b.clientWidth && b.clientWidth || (b.tagName === 'BUTTON' && b.offsetHeight < 40)).map(b => b.textContent)), []);
+assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+await page.keyboard.press('Escape');
+await page.setViewportSize({ width: 375, height: 760 });
+// «Залог»: дата внизу — страница подъезжает, окно целиком над меню и при шести неделях. Листаешь — стрелки под пальцем не двигаются
+await go('Залог');
+for (const height of [600, 760]) {
+  await page.setViewportSize({ width: 375, height });
+  await page.evaluate(() => scrollTo(0, 0));
+  await cal().evaluate(e => e.click());
+  const arrowAt = await page.locator('[data-act=turn]').first().boundingBox(), fits = () => page.evaluate(() => {
+    const [week, box, nav] = ['.week', '.cal > div', 'nav'].map(x => document.querySelector(x).getBoundingClientRect());
+    return week.top >= 0 && box.bottom <= nav.top;
+  });
+  assert.equal(await fits(), true, height + ': видны и дни, и окно');
+  await turn(-1);
+  assert.deepEqual([await shownMonth(), await fits(), await page.locator('[data-act=turn]').first().boundingBox()], ['Ноябрь 2026', true, arrowAt], height + ': шесть недель');
+  await turn(1);
+  assert.deepEqual(await page.locator('[data-act=turn]').first().boundingBox(), arrowAt);
+  if (OUT) await page.screenshot({ path: path.join(OUT, `finance-1c-deposit-calendar-${height}.png`) });
+  await go('Залог'); // пустое место под окном меню не закрывает
+  assert.equal(await box.count(), 0);
+}
+await go('Расход');
 
 // клавиатура прячется нажатием мимо полей и кнопок и клавишей ввода: у цифровой клавиатуры iPhone нет «Готово»
 const typing = () => page.evaluate(() => document.activeElement.tagName === 'INPUT');
@@ -175,9 +284,15 @@ await fill('amount', '350');
 await btn('Наличные').click();
 await btn('Рестораны').click();
 await fill('comment', 'тест');
+// «Вид»: нажали на «Разовый» — не выбрано ничего, расход записывается как обычный; следующий — снова «Разовый»
+const lit = () => page.locator('[data-act=mode].on').allInnerTexts();
+assert.deepEqual(await lit(), ['Разовый']);
+await btn('Разовый').click();
+assert.deepEqual([await lit(), await page.locator('.panel').count()], [[], 0]);
 assert.equal(await page.locator('#save').isDisabled(), false);
 await page.click('#save');
 await toast(/Записано #11/);
+assert.deepEqual(await lit(), ['Разовый']);
 assert.equal(await page.locator('input[data-k="amount"]').inputValue(), '', 'после записи форма чистая');
 
 // в сумму буквы не попадают
@@ -271,6 +386,9 @@ await toast(/Залог «Аренда квартиры» возвращён/);
 assert.equal(await page.locator('button', { hasText: 'Вернули' }).count(), 0);
 await page.fill('input[data-k="name"]', 'байк');
 await fill('amount', '3000');
+await btn('THB').click();
+assert.equal(await page.locator('#save').isDisabled(), true, 'валюта сброшена');
+await btn('THB').click();
 await page.click('#save');
 await toast(/Залог «байк» записан/);
 assert.equal(await page.locator('.item', { hasText: 'Байк' }).count(), 1);
@@ -291,28 +409,22 @@ assert.equal(await page.inputValue('input[data-k="comment"]'), 'Вывоз му�
 await fill('comment', 'вывоз мусора за ноябрь');
 await fill('amount', '3900');
 await btn('Наличные').click();
-// от списка осталась одна плитка; нажал на неё — снова весь, введённое на месте, и тот же платёж его не стирает
-const tiles = page.locator('.panel [data-act=reg]:not([data-v=new])'), chosen = page.locator('.panel .on[data-act=unfold]');
-assert.deepEqual([await tiles.count(), await chosen.innerText()], [0, '💡 Вывоз мусора']);
+// от списка осталась одна плитка; стрелка рядом открывает весь, введённое на месте
+const tiles = page.locator('.panel [data-act=reg]:not([data-v=new])'), chosen = page.locator('.panel .chips > .on');
+assert.deepEqual([await tiles.count(), await chosen.innerText()], [1, '💡 Вывоз мусора']);
 if (OUT) await shot('2a-regular-picked');
 await unfold('cats');
 await page.click('[data-act=fix][data-v=cats]');
-assert.equal(await chosen.count(), 1, 'карандаш у категорий список платежей не раскрывает');
-await chosen.click();
-await page.locator('.panel .chips > .on').click();
-assert.equal(await page.inputValue('input[data-k="amount"]'), '3900', 'и ввод при нём не теряется');
+assert.equal(await tiles.count(), 1, 'карандаш у категорий список платежей не раскрывает');
 await page.click('[data-act=fix][data-v=cats]');
-await chosen.click();
+await unfold('regular');
 assert.ok(await tiles.count() > 5);
-assert.match(await page.locator('.panel .chips > .on').innerText(), /Вывоз мусора/);
-await page.locator('.panel .chips > .on').click();
-assert.equal(await tiles.count(), 0);
+assert.match(await chosen.innerText(), /Вывоз мусора/);
 assert.deepEqual([await page.inputValue('input[data-k="amount"]'), await page.inputValue('input[data-k="comment"]')], ['3900', 'вывоз мусора за ноябрь']);
-await chosen.click();
 await tiles.filter({ hasText: 'Газ' }).click();
 assert.deepEqual([await chosen.innerText(), await page.inputValue('input[data-k="comment"]')], ['💡 Газ', 'Газ'], 'другой платёж — другая заготовка');
 assert.equal(await page.inputValue('input[data-k="amount"]'), '', 'сумма прежнего платежа новому не подходит');
-await chosen.click();
+await unfold('regular');
 await tiles.filter({ hasText: 'Вывоз мусора' }).click();
 await fill('comment', 'вывоз мусора за ноябрь');
 await fill('amount', '3900');
@@ -338,6 +450,14 @@ await page.locator('.chip', { hasText: 'Интернет' }).click();
 assert.equal(await page.inputValue('input[data-k="name"]'), 'Интернет');
 await fill('amount', '750');
 if (OUT) await shot('2c-regular-fix');
+// валюта и категория сбрасываются и здесь
+const ready = async (p = page) => !(await p.locator('#save').isDisabled());
+for (const tile of [page.locator('[data-k=cur]', { hasText: 'THB' }), page.locator('[data-k=cat]', { hasText: 'Связь' })]) {
+  await tile.click();
+  assert.deepEqual([await tile.getAttribute('class'), await ready()], ['chip', false]);
+  await tile.click();
+  assert.deepEqual([await tile.getAttribute('class'), await ready()], ['chip on', true]);
+}
 await page.click('#save');
 await toast(/Платёж «Интернет» сохранён/);
 assert.match(await page.locator('.chip', { hasText: 'Интернет' }).innerText(), /750 THB/);
@@ -357,7 +477,7 @@ assert.equal(await page.locator('.fixing').count(), 0);
 assert.equal(await page.locator('input[data-k="name"]').count(), 1, 'поле «Название платежа»');
 await btn('Разовый').click();
 
-// «Чем платил» и «Категория» сворачиваются так же; открыли снова — введённое на месте, тот же пункт опять сворачивает
+// «Чем платил» и «Категория» сворачиваются так же; открыли стрелкой — введённое на месте
 const listed = (key, p = page) => p.locator(`[data-list=${key}] > .chip:not([aria-label])`).allTextContents(); // без стрелки
 await fill('amount', '15');
 await page.keyboard.press('Enter');
@@ -371,11 +491,38 @@ assert.deepEqual([await listed('sources'), await listed('cats')], [['Карта 
 assert.equal(await page.locator('[data-act=fix]').count(), 1, '＋ и карандаш — только у открытого списка');
 await unfold('sources');
 assert.deepEqual([(await listed('sources')).length, await listed('cats')], [4, ['📺 Подписки']]);
-await page.locator('[data-list=sources] .on').click();
-assert.deepEqual([await listed('sources'), await page.inputValue('input[data-k="charged"]'), await page.inputValue('input[data-k="amount"]')], [['Карта USD'], '0,5', '15']);
+const picked = key => page.locator(`[data-list=${key}] > .on`), charged = page.locator('input[data-k="charged"]');
+assert.deepEqual([await picked('sources').innerText(), await charged.inputValue(), await page.inputValue('input[data-k="amount"]'), await ready()], ['Карта USD', '0,5', '15', true]);
 await unfold('cats');
 await page.locator('[data-list=cats] [data-v="Связь"]').click();
 assert.deepEqual(await listed('cats'), ['📱 Связь']);
+// нажали на выбранное — сбросилось, «Сохранить» ждёт. В открытом списке и на оставшейся от него плитке — одинаково: виден весь список
+await picked('sources').click();
+assert.deepEqual([await picked('sources').count(), (await listed('sources')).length, await charged.count(), await ready()], [0, 4, 0, false]);
+await btn('Карта USD').click();
+assert.deepEqual([await listed('sources'), await charged.inputValue(), await ready()], [['Карта USD'], '0,5', true], 'та же карта — «Списано с карты» на месте');
+await picked('sources').click();
+assert.deepEqual([await picked('sources').count(), (await listed('sources')).length, await ready()], [0, 4, false], 'плитка: сброс и весь список');
+await btn('Карта RUB').click();
+assert.equal(await charged.inputValue(), '', 'другая карта — «Списано с карты» стёрто');
+await picked('sources').click();
+await btn('Карта USD').click();
+assert.equal(await charged.inputValue(), '', 'и не возвращается');
+await charged.fill('0,5');
+await page.keyboard.press('Enter');
+assert.match(await calc(), /Курс 30 THB\/USD/);
+await picked('curs').click();
+assert.deepEqual([await picked('curs').count(), await charged.count(), await calc(), await ready()], [0, 0, '', false], 'без валюты');
+await btn('THB').click();
+assert.deepEqual([await charged.inputValue(), await ready()], ['0,5', true], 'та же валюта');
+await picked('cats').click();
+assert.ok(await picked('cats').count() === 0 && (await listed('cats')).length > 10 && !(await ready()));
+await page.locator('[data-list=cats] [data-v="Связь"]').click();
+await unfold('cats');
+await picked('cats').click();
+assert.ok(await picked('cats').count() === 0 && (await listed('cats')).length > 10);
+await page.locator('[data-list=cats] [data-v="Связь"]').click();
+assert.deepEqual([await listed('cats'), await ready()], [['📱 Связь'], true]);
 // начатая форма короче пустой: правка её сотрёт, а вернуться надо всё равно к той же записи
 await more.click();
 const topOf = (id, p = page) => item(id, p).evaluate(e => e.getBoundingClientRect().top);
@@ -476,6 +623,29 @@ await page.click('[data-act=edit]');
 await go('Расход');
 assert.equal(await page.locator('.head').count(), 0, 'повторное нажатие на раздел закрывает и исправление');
 await samePlace(y, 'повторное нажатие из формы');
+// календарь в правке; закрыли её или открыли другую запись — он закрыт
+await openItem(11);
+await page.click('[data-act=edit]');
+await cal().click();
+await turn(-1);
+await page.click('.days [data-v="2026-11-12"]');
+assert.deepEqual([await box.count(), ...await dated()], [0, 'Ноябрь 2026', '', 'Четверг, 12 ноября']);
+await cal().click();
+await btn('Отмена').evaluate(e => e.click());
+await page.click('[data-act=edit]');
+assert.deepEqual([await box.count(), (await dated())[1]], [0, 'сегодня']);
+await page.locator('[data-list=cats] > .on').click(); // сброс — тоже правка: «Назад» спросит
+assert.equal(await ready(), false);
+yes = false;
+asked = '';
+await page.click('[aria-label="Назад"]');
+yes = true;
+assert.match(asked, /Закрыть без сохранения/);
+await go('Расход');
+await cal().click();
+await item(11).evaluate(e => e.click());
+await page.click('[aria-label="Назад"]');
+assert.equal(await box.count(), 0);
 // корзина: отменяет, карточка остаётся; у отменённого — удаляет из таблицы и возвращает в историю
 await fill('amount', '77');
 await page.keyboard.press('Enter');
@@ -630,7 +800,8 @@ wait = 2500;
 await p2.reload();
 await p2.locator('#save').waitFor();
 assert.equal(await stale(), 1, 'форма из кэша, сервер ещё не ответил');
-assert.ok(await p2.locator('.week button').first().isDisabled() && await p2.locator('.datepick input').isDisabled(), 'дата неактивна');
+const deadDays = () => p2.locator('.week button:disabled').count();
+assert.deepEqual([await deadDays(), await cal(p2).isDisabled()], [7, true], 'дата неактивна, календарь тоже');
 await btn('Наличные', p2).click();
 await p2.locator('button[data-k="cat"]').first().click();
 await p2.click('input[data-k="amount"]');
@@ -640,7 +811,7 @@ if (OUT) await p2.screenshot({ path: path.join(OUT, 'finance-7-stale.png') });
 await p2.locator('body:not(.stale)').waitFor();
 assert.equal(await p2.evaluate(() => document.activeElement.dataset.k), 'amount', 'ответ сервера не закрыл ввод');
 assert.equal(await p2.locator('#save').isDisabled(), false, '«Сохранить» ожила');
-assert.equal(await p2.locator('.week button').first().isDisabled(), false, 'дата ожила');
+assert.equal(await deadDays(), 0, 'дата ожила');
 // с прошлого запуска наступил новый день — «Сегодня» сдвигается на него
 const next = new Date(Date.parse(LOAD.today + 'T00:00:00Z') + 864e5).toISOString().slice(0, 10);
 reply = { ok: true, result: Object.assign({}, LOAD, { today: next }) };
@@ -671,9 +842,9 @@ await p2.click('.week [data-v="2026-12-31"]');
 assert.deepEqual(await dated(p2), ['Декабрь 2026', 'вчера', 'Вчера, 31 декабря']);
 await p2.click('.week [data-v="2026-12-30"]');
 assert.deepEqual(await dated(p2), ['Декабрь 2026', '', 'Среда, 30 декабря']);
-await p2.fill('input[type=date]', '2026-12-22');
+await pickDay('2026-12-22', p2);
 assert.deepEqual([await dated(p2), (await strip(p2))[0]], [['Декабрь 2026', '', 'Вторник, 22 декабря 2026'], 'вт 22']);
-await p2.fill('input[type=date]', '2027-01-05');
+await pickDay('2027-01-05', p2);
 assert.deepEqual([await dated(p2), (await strip(p2))[0]], [['Январь 2027', '', 'Вторник, 5 января'], 'вт 5'], 'будущая дата — тоже в полосе');
 // таблицу правят руками: HTML и длинная ссылка, несуществующая дата, опечатка в типе, залог без статуса
 const odd = structuredClone(LOAD), one = odd.recent.find(o => o.type === 'Расход' && o.data);
@@ -741,6 +912,7 @@ assert.ok(await p2.locator('.panel .chips b').first().evaluate(e => e.getBoundin
 const folds = async (key, text) => {
   const list = p2.locator(`[data-list=${key}]`), one = list.locator('> .chip', { hasText: text }).first(), arrow = list.locator('> [aria-label="Показать список"]');
   if (await arrow.count()) await arrow.click(); // платёж уже подставил категорию
+  if (/\bon\b/.test(await one.getAttribute('class'))) await one.click(); // выбран с прошлого раза — сбросить
   const was = await one.boundingBox(), paint = loc => loc.evaluate(e => [getComputedStyle(e).backgroundColor, getComputedStyle(e).color]), plain = (await paint(list.locator('> .chip:not(.on)').first()))[0];
   await one.click();
   const now = await one.boundingBox(), at = await arrow.boundingBox(), form = await list.boundingBox();
@@ -778,16 +950,16 @@ await p2.setViewportSize({ width: 375, height: 760 });
 await go('Залог', p2); // снова чистая форма
 await go('Расход', p2);
 await btn('Разовый', p2).click();
-// «Вид»: «Регулярный» открывает список, ещё раз, ничего не выбрав, — снова «Разовый»; введённое руками на месте
-// → что выбрано, сколько кнопок в блоке, открыт ли список (для экранного диктора), сколько стрелок у всего «Вида»
+// «Вид»: «Регулярный» открывает блок с платежами, ещё раз — закрывает, и не выбрано ничего; введённое руками на месте
+// → что выбрано, сколько кнопок в блоке, открыт ли он (для экранного диктора), сколько стрелок у всего «Вида»
 const modes = p2.locator('[data-act=mode]'), modeLooks = new Set();
 const kind = async () => {
   modeLooks.add(JSON.stringify(await modes.evaluateAll(a => a.map(b => [b.innerText, b.offsetWidth, b.offsetHeight, b.offsetTop === a[0].offsetTop, b.querySelector('svg path').getAttribute('d')]))));
-  return [await p2.locator('[data-act=mode].on').innerText(), await p2.locator('.panel .chip').count(), await modes.last().getAttribute('aria-expanded'), await p2.locator('.chips:has(> [data-act=mode]), .panel').locator('path[d="M6 9.5l6 6 6-6"]').count()];
+  return [(await p2.locator('[data-act=mode].on').allInnerTexts()).join(), await p2.locator('.panel .chip').count(), await modes.last().getAttribute('aria-expanded'), await p2.locator('.chips:has(> [data-act=mode]), .panel').locator('path[d="M6 9.5l6 6 6-6"]').count()];
 };
-const typed = async () => [await p2.inputValue('input[data-k="amount"]'), await p2.locator('[data-k=cur].on').getAttribute('data-v'), (await listed('cats', p2)).join().slice(0, 12), await p2.inputValue('input[data-k="comment"]')];
+const typed = async () => [await p2.inputValue('input[data-k="amount"]'), (await p2.locator('[data-k=cur].on').allInnerTexts()).join().split(' ').pop(), (await listed('cats', p2)).join().slice(0, 12), await p2.inputValue('input[data-k="comment"]')];
 const set = async (k, v) => { await p2.fill(`input[data-k="${k}"]`, v); await p2.keyboard.press('Enter'); await p2.locator('nav').waitFor(); };
-const regular = p2.locator('[data-act=mode][data-v="1"]'), payment = name => p2.locator('.panel [data-act=reg]', { hasText: name });
+const regular = btn('Регулярный', p2), payment = name => p2.locator('.panel [data-act=reg]', { hasText: name });
 await set('amount', '100');
 await set('comment', 'своё');
 await p2.locator('[data-list=cats] [data-v="Продукты"]').click();
@@ -796,16 +968,24 @@ assert.deepEqual([await kind(), await typed()], [['Разовый', 0, 'false', 
 await regular.click();
 assert.deepEqual([await kind(), await typed()], [['Регулярный', 16, 'true', 0], own]);
 await regular.click();
-assert.deepEqual([await kind(), await typed()], [['Разовый', 0, 'false', 0], own]);
-// выбрали платёж: вписанные сумму и комментарий не меняет; «Регулярный» открывает и сворачивает список, «Разовый» убирает подставленное
+assert.deepEqual([await kind(), await typed()], [['', 0, 'false', 0], own]);
+// выбрали платёж: вписанные сумму и комментарий не меняет. Список открывает стрелка; «Разовый», «Регулярный» ещё раз и сам платёж ещё раз убирают подставленное
 await regular.click();
 await payment('Хостинг').click();
 const hosting = ['100', 'USD', '📺 Подписки', 'своё'];
-assert.deepEqual([await kind(), await typed(), await listed('regular', p2)], [['Регулярный', 2, 'false', 1], hosting, ['📺 Хостинг20 USD']]);
+assert.deepEqual([await kind(), await typed(), await listed('regular', p2)], [['Регулярный', 2, 'true', 1], hosting, ['📺 Хостинг20 USD']]);
 await regular.click();
-assert.deepEqual([await kind(), await typed()], [['Регулярный', 16, 'true', 0], hosting]);
+assert.deepEqual([await kind(), await typed()], [['', 0, 'false', 0], own], '«Регулярный» ещё раз');
 await regular.click();
-assert.deepEqual([await kind(), await typed()], [['Регулярный', 2, 'false', 1], hosting]);
+await payment('Хостинг').click();
+await payment('Хостинг').click();
+assert.deepEqual([await kind(), await typed(), await p2.locator('.panel .on').count()], [['Регулярный', 16, 'true', 0], own, 0], 'плитка: платёж сброшен, список открыт');
+await payment('Хостинг').click();
+await unfold('regular', p2);
+assert.deepEqual([await kind(), await typed()], [['Регулярный', 16, 'true', 0], hosting], 'стрелка ничего не сбрасывает');
+await payment('Хостинг').click();
+assert.deepEqual([await kind(), await typed(), await p2.locator('.panel .on').count()], [['Регулярный', 16, 'true', 0], own, 0], 'и в открытом списке');
+await payment('Хостинг').click();
 await btn('Разовый', p2).click();
 assert.deepEqual([await kind(), await typed()], [['Разовый', 0, 'false', 0], own]);
 assert.equal(modeLooks.size, 1, 'значки и размер кнопок «Вида» всегда одни: ' + [...modeLooks].join('\n'));
@@ -826,6 +1006,16 @@ assert.match((await typed())[3], /^Абонемент/);
 await set('comment', 'за январь');
 await btn('Разовый', p2).click();
 assert.deepEqual(await typed(), ['', 'THB', '🛒 Продукты', 'за январь']);
+// валюту сбросили — она берётся из платежа, даже если сумма вписана; сбросили платёж — снова не выбрана
+await set('amount', '100');
+await p2.locator('[data-k=cur].on').click();
+assert.deepEqual((await typed()).slice(0, 2), ['100', '']);
+await regular.click();
+await payment('Хостинг').click();
+assert.deepEqual((await typed()).slice(0, 2), ['100', 'USD']);
+await payment('Хостинг').click();
+assert.deepEqual((await typed()).slice(0, 2), ['100', '']);
+await btn('Разовый', p2).click();
 // «Списано с карты» остаётся, пока сумма и валюта те же
 await set('amount', '20');
 await p2.locator('[data-k=cur][data-v=USD]').click();
@@ -841,8 +1031,23 @@ await unfold('regular', p2);
 await payment('Хостинг').click();
 assert.deepEqual([await p2.inputValue('input[data-k="amount"]'), await p2.inputValue('input[data-k="charged"]')], ['20', ''], 'другая сумма — «Списано» стёрто');
 // сумма и валюта — вместе: исправленные под платежом «Разовый» не трогает, вписанные до него платёж не меняет, стёртую подставляет
-const clean = async () => { await go('Залог', p2); await go('Расход', p2); await btn('Разовый', p2).click(); await p2.locator('[data-k=cur][data-v=THB]').click(); }; // раздел сменили — валюта прежняя
+const clean = async () => { await go('Залог', p2); await go('Расход', p2); await light(btn('Разовый', p2)); await light(p2.locator('[data-k=cur][data-v=THB]')); }; // раздел сменили — валюта прежняя
 const sum = async () => (await typed()).slice(0, 2).join(' ');
+// сбросили валюту, потом платёж — его сумма не остаётся
+await clean();
+await regular.click();
+await payment('Абонемент').click();
+assert.equal(await sum(), '12500 THB');
+await p2.locator('[data-k=cur].on').click();
+await payment('Абонемент').click();
+assert.equal(await sum(), ' THB');
+// «Вид» нажали, пока правили платёж, — начатый расход вернулся
+await clean();
+await set('amount', '77');
+await regular.click();
+await p2.click('[data-act=fix][data-v=regular]');
+await btn('Разовый', p2).click();
+assert.equal(await sum(), '77 THB');
 await clean();
 await set('amount', '100');
 await regular.click();
@@ -934,8 +1139,11 @@ await scrollCats(60);
 wasAt = await catsAt();
 await unfold('cats', p2);
 assert.deepEqual(await catsAt(), wasAt, 'открыли');
-await p2.locator('[data-list=cats] > .on').click();
+await p2.locator('[data-list=cats] [data-v="Категория 2"]').click();
 assert.deepEqual(await catsAt(), wasAt, 'свернули');
+await p2.locator('[data-list=cats] > .on').click();
+assert.deepEqual(await catsAt(), wasAt, 'сбросили');
+await p2.locator('[data-list=cats] [data-v="Категория 1"]').click();
 await p2.click('[data-act=hist]');
 // список длиннее экрана: открыли — выбранный на виду, не под меню
 await p2.setViewportSize({ width: 375, height: 360 });
@@ -943,6 +1151,13 @@ await unfold('cats', p2);
 await p2.locator('[data-list=cats] [data-v="Категория 11"]').click();
 await unfold('cats', p2);
 assert.ok(await visible(p2.locator('[data-list=cats] > .on')));
+// сбросили его, когда начало списка уже выше экрана, — страница на месте
+wasAt = await catsAt();
+await p2.locator('[data-list=cats] > .on').click();
+assert.ok(wasAt[1] < 0);
+assert.deepEqual([await p2.locator('[data-list=cats] > .on').count(), await catsAt()], [0, wasAt]);
+await p2.locator('[data-list=cats] [data-v="Категория 11"]').click();
+await unfold('cats', p2);
 // выбрали пункт, когда начало списка уже выше экрана, — плитка и поле под ней на экране
 await scrollCats(-110);
 await p2.locator('[data-list=cats] [data-v="Категория 1"]').evaluate(e => e.click());
@@ -973,6 +1188,10 @@ for (const [date, text] of [['2026-13-45', '2026-13-45'], ['<img src=x>', '<img 
   await p2.click('[data-act=edit]');
   assert.deepEqual([await month(p2), await chosenDate(p2).count(), await p2.locator('main img').count(), (await strip(p2)).length], [text, 0, 0, 6]);
   assert.deepEqual([await p2.locator('.lab em').innerText(), await framed(p2)], ['', [LOAD.today]]);
+  await cal(p2).click();
+  assert.deepEqual([await shownMonth(p2), await p2.locator('.days .on').count()], ['Декабрь 2026', 0], 'календарь — на текущем месяце');
+  await p2.click('.days [data-v="2026-12-03"]');
+  assert.equal(await month(p2), 'Декабрь 2026');
 }
 // запись отменили или удалили в другом месте, а на экране ещё старая строка: нажатие показывает, что с ней теперь
 const other = odd.recent.find(o => o.type === 'Расход' && o.data && o !== one);
@@ -1079,7 +1298,7 @@ await landed();
 assert.equal(await p4.locator('.head').count(), 0);
 assert.ok(Math.abs(await topOf(8, p4) - spot) < 2, 'на то же место в истории');
 await p4.evaluate(() => scrollTo(0, 0));
-await p4.tap('.week button');
+await p4.tap('.week > [data-act=set]');
 assert.equal(await p4.evaluate(() => scrollY), 0, 'место в истории вспомнили один раз');
 // форма правки: прокрутка пальцем работает, смахивание — в карточку
 await item(8, p4).tap();
@@ -1115,9 +1334,16 @@ await p4.locator('.stamp').waitFor();
 // экран перерисовали посреди движения — он встаёт на место
 await p4.tap('[data-act=edit]');
 await drag([100, 300], [200, 300]);
-await p4.locator('#app input[type=date]').dispatchEvent('change');
+await p4.locator('#app .week > .on').evaluate(e => e.click());
 assert.deepEqual([await sheet(), await p4.locator('body.swipe').count()], [[0, 0], 0]);
 await up();
+// открыт календарь — тоже нет: иначе, листая его пальцем, закрыл бы запись
+await p4.tap('.week > button[data-act=cal]');
+await drag([100, 300], [300, 300]);
+assert.deepEqual([await sheet(), await p4.locator('.cal').count()], [[0, 0], 1]);
+await up();
+await p4.touchscreen.tap(187, 20); // мимо календаря
+assert.equal(await p4.locator('.cal').count(), 0);
 // пока идёт запись — не работает
 await p4.tap('#save');
 await send('touchStart', [100, 300]);
@@ -1187,12 +1413,18 @@ await p3.route('https://telegram.org/**', r => r.fulfill({ contentType: 'text/ja
 const tgBack = () => p3.evaluate(() => Telegram.WebApp.BackButton.on), press = () => p3.evaluate(() => Telegram.WebApp.BackButton.press()), pullsDown = () => p3.evaluate(() => Telegram.WebApp.down);
 await p3.goto(SITE + '/app/');
 await p3.locator('#save').waitFor();
-assert.equal(await p3.locator('input[type=date]').evaluate(e => getComputedStyle(e).colorScheme), 'dark', 'календарь — в теме Telegram');
+assert.equal(await p3.locator('input').first().evaluate(e => getComputedStyle(e).colorScheme), 'dark', 'поля — в теме Telegram');
 assert.equal(await tgBack(), false);
 await p3.click('[data-act=hist]');
 await openItem(8, p3);
 assert.deepEqual([await tgBack(), await pullsDown()], [true, false], 'в карточке Telegram не тянет окно вниз');
 assert.equal(await p3.locator('.back').count(), 0);
+await p3.click('[data-act=edit]');
+await cal(p3).click();
+await press(); // в карточку
+await press(); // в раздел
+assert.deepEqual([await p3.locator('.cal').count(), await cal(p3).count()], [0, 1], '«Назад» закрывает и календарь');
+await openItem(8, p3);
 await p3.click('[data-act=edit]');
 await p3.fill('input[data-k="amount"]', '300');
 await p3.keyboard.press('Enter');
