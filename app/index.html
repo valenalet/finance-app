@@ -54,7 +54,11 @@
   .chip b { font-weight: 600; }
   .chips > .chip { display: flex; align-items: center; gap: 6px; max-width: calc(100% - 46px); } /* справа от самой длинной плитки — место для стрелки */
   .chips > .chip > span { overflow: hidden; text-overflow: ellipsis; }
-  .chips .chip, .tools { scroll-margin: 8px 0 calc(90px + env(safe-area-inset-bottom)); } /* reveal: не под нижним меню */
+  .roll, .chips .chip, .tools { scroll-margin: 8px 0 calc(90px + env(safe-area-inset-bottom)); } /* reveal: не под нижним меню */
+  .roll { max-height: 158px; overflow-y: auto; scroll-padding: 23px 0; scrollbar-width: none; /* платежи: три ряда и край четвёртого */
+    -webkit-mask: linear-gradient(transparent, #000 var(--up, 0px), #000 calc(100% - var(--down, 0px)), transparent); }
+  .roll.up { --up: 22px; }
+  .roll.down { --down: 22px; }
   [data-k=name], #ed-name { scroll-margin-bottom: 240px; } /* toView: видно и то, что под названием, — сумму или «Сохранить» */
   /* «Вид»: блок с платежами, уголок — под серединой кнопки «Регулярный» */
   .panel { margin-top: 12px; padding: 10px 12px 12px; border-radius: 14px; background: var(--soft); }
@@ -84,7 +88,7 @@
   .cal { position: absolute; top: 100%; left: 0; right: 0; z-index: 3; height: calc(450px + env(safe-area-inset-bottom)); padding-top: 14px; scroll-margin-top: 56px; pointer-events: none; }
   .cal > div { padding: 12px; border-radius: 16px; background: var(--card); box-shadow: 0 8px 40px rgba(12, 19, 29, .28), 0 0 0 1px var(--line); pointer-events: auto; }
   .cal::before { content: ''; position: absolute; top: 7px; left: calc((100% - 30px) / 14 - 7px); width: 14px; height: 14px; background: var(--card); box-shadow: -1px -1px var(--line); transform: rotate(45deg); } /* уголок — к середине кнопки */
-  .week:has(.cal) + * label { visibility: hidden; } /* «Сумма» выглядывала из-под закруглённого угла окна */
+  .week:has(.cal) + label, .week:has(.cal) + * label { visibility: hidden; } /* подпись под днями выглядывала из-под закруглённого угла окна */
   .cal .lab { align-items: center; gap: 6px; margin: 0 0 8px; }
   .cal .lab b { flex: 1; }
   .cal .chip { min-height: 40px; }
@@ -179,7 +183,7 @@
 <nav hidden aria-label="Разделы"></nav>
 <div id="toast" hidden></div>
 <!-- Logic.js — тот же файл, что на сервере: курсы и комиссии считаются одинаково. ?v= менять при каждой выкладке, иначе Telegram возьмёт старое из кэша -->
-<script src="../apps-script/Logic.js?v=23"></script>
-<script src="app.js?v=23"></script>
+<script src="../apps-script/Logic.js?v=24"></script>
+<script src="app.js?v=24"></script>
 </body>
 </html>

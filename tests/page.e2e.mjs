@@ -94,7 +94,7 @@ assert.equal(await page.locator('nav button.on').innerText(), 'Расход');
 assert.equal(await page.locator('nav svg').count(), 5);
 assert.equal(await page.locator('h2').count(), 0, 'у «Расхода» заголовка нет');
 const labels = (p = page) => p.locator('main > .card label').allInnerTexts();
-assert.deepEqual(await labels(), ['Сумма', 'Вид', 'Чем платил', 'Категория', 'Комментарий']);
+assert.deepEqual(await labels(), ['Вид', 'Сумма', 'Чем платил', 'Категория', 'Комментарий']);
 assert.deepEqual(await page.locator('[data-act=fix]').evaluateAll(a => a.map(b => [b.getAttribute('aria-label'), b.innerText, b.querySelectorAll('svg').length])),
   Array(3).fill(['Изменить', '', 1]), 'карандаш у списков — значок');
 await go('Пополнение');
@@ -900,10 +900,29 @@ await go('Расход', p2);
 // карты и купюра нарисованы, знак — по валюте из названия, свой эмодзи как есть
 assert.deepEqual(await signs('source', p2), [['Карта USD', '#2f9e6e', 'линии'], ['Карта EUR', '#7a8594', '€'], ['🏦 Карта THB', undefined, undefined], ['Наличные', '#7a8594', undefined]]);
 await btn('Регулярный', p2).click();
-assert.equal(await p2.evaluate(() => scrollY), 0, 'список длиннее экрана открылся — страница стоит на месте');
-// списки открыты целиком: внутри ничего не прокручивается и не обрезано
+assert.equal(await p2.evaluate(() => scrollY), 0, 'список открылся — страница стоит на месте');
+// карты и категории открыты целиком: внутри ничего не прокручивается и не обрезано. Платежей видно три ряда, остальные прокруткой
 const whole = key => p2.locator(`[data-list=${key}]`).evaluate(e => [getComputedStyle(e).overflowY, e.scrollHeight - e.clientHeight, e.querySelectorAll(':scope > .chip').length]);
-assert.deepEqual([await whole('regular'), await whole('sources'), await whole('cats')], [['visible', 0, 14], ['visible', 0, 4], ['visible', 0, odd.cats.length]]);
+assert.deepEqual([await whole('sources'), await whole('cats')], [['visible', 0, 4], ['visible', 0, odd.cats.length]]);
+const roll = p2.locator('.panel .roll'), rollTop = () => roll.evaluate(e => e.scrollTop);
+assert.deepEqual(await roll.evaluate(e => [e.clientHeight, e.scrollHeight > e.clientHeight, e.className, e.querySelectorAll(':scope > .chip').length]), [158, true, 'chips roll down', 14]);
+// выбрал из конца списка, открыл снова — выбранный на виду и не тает у края; сбросил, включил «Изменить» — список не прыгает
+await roll.locator('.chip', { hasText: 'Платёж 9' }).click();
+await unfold('regular', p2);
+await p2.locator('.panel .roll.up.down').waitFor({ timeout: 2000 });
+const edges = await roll.locator('.on').evaluate(e => { const a = e.getBoundingClientRect(), b = e.parentNode.getBoundingClientRect(); return [a.top - b.top, b.bottom - a.bottom]; });
+assert.ok(edges[0] >= 22 && edges[1] >= 22, 'выбранный не тает у края: ' + edges);
+let rollAt = await rollTop();
+await roll.locator('.on').click();
+assert.ok(rollAt > 50 && await rollTop() === rollAt, 'сбросил — место в списке прежнее');
+await roll.evaluate(e => (e.scrollTop = e.scrollHeight));
+await p2.locator('.panel .roll.up:not(.down)').waitFor({ timeout: 2000 });
+rollAt = await rollTop();
+await p2.click('[data-act=fix][data-v=regular]');
+await roll.locator('.chip', { hasText: 'Платёж 13' }).click();
+assert.equal(await rollTop(), rollAt, '«Изменить» — место в списке прежнее');
+await p2.click('[data-act=fix][data-v=regular]');
+assert.equal(await rollTop(), rollAt, 'выключил «Изменить» — тоже');
 const sizes = await p2.locator('.panel .chips > .chip').evaluateAll(a => a.map(b => [b.offsetHeight, b.offsetWidth]));
 assert.deepEqual([...new Set(sizes.map(s => s[0]))], [40], 'высота одна');
 assert.ok(sizes[1][1] < 150, 'длина по тексту: ' + sizes[1]);
@@ -934,11 +953,11 @@ const fields = k => p2.locator(`input[data-k="${k}"]`);
 for (const height of [560, 1400]) {
   await p2.setViewportSize({ width: 375, height });
   await p2.click('[data-act=fix][data-v=regular]');
-  assert.equal(await p2.locator('.panel .chips > .chip').count(), 14, 'виден весь список');
-  const tile = p2.locator('.panel .chips > .chip').nth(1), tileAt = await tile.boundingBox();
-  await tile.click();
+  assert.equal(await p2.locator('.panel .roll > .chip').count(), 14, 'в списке все платежи');
+  const panelAt = await p2.locator('.panel').boundingBox();
+  await roll.locator('> .chip').nth(1).click();
   assert.deepEqual([await visible(fields('name')), await visible(fields('amount'))], [true, true], height + ': поля платежа на экране');
-  if (height > 1000) assert.deepEqual(await tile.boundingBox(), tileAt, 'страница стоит на месте');
+  if (height > 1000) assert.deepEqual(await p2.locator('.panel').boundingBox(), panelAt, 'страница стоит на месте');
   await p2.click('[data-act=fix][data-v=regular]');
   await unfold('cats', p2); // категория, выбранная до «Изменить», вернулась
   await p2.click('[data-act=fix][data-v=cats]');
@@ -1122,11 +1141,11 @@ const catsAt = () => p2.evaluate(() => [scrollY, document.querySelector('[data-l
 const scrollCats = y => p2.locator('[data-list=cats]').evaluate((e, y) => scrollBy(0, e.getBoundingClientRect().top - y), y);
 await btn('Наличные', p2).click();
 await p2.click('[data-act=hist]'); // страница длиннее: списку есть где открыться
-// «Регулярный» стоял у самого меню — первый платёж на экране, а не под меню
-await p2.setViewportSize({ width: 375, height: 440 });
-await regular.evaluate(e => scrollBy(0, e.getBoundingClientRect().bottom - document.querySelector('nav').getBoundingClientRect().top + 10));
+// «Регулярный» стоит у самого меню — список платежей на экране, а не под меню
+await p2.setViewportSize({ width: 375, height: await regular.evaluate(e => Math.ceil(e.getBoundingClientRect().bottom + scrollY + innerHeight - document.querySelector('nav').getBoundingClientRect().top) + 10) });
+await p2.evaluate(() => scrollTo(0, 0));
 await regular.click();
-assert.ok(await visible(p2.locator('.panel .chips > .chip').first()));
+assert.ok(await visible(p2.locator('.panel .roll')));
 await btn('Разовый', p2).click();
 await p2.setViewportSize({ width: 375, height: 760 });
 await scrollCats(200); // «Дата» выше экрана
