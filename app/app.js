@@ -218,10 +218,10 @@
   const tools = (key, add) => '<span class="tools">' + add + chip('fix', key, svg(PEN_D), S.fix === key, '', 'Изменить') + '</span>';
 
   // Списки, кроме валют, сворачиваются: выбрали пункт — остаётся одна его плитка и стрелка рядом, она открывает список.
-  // Пункты списка — { v, label, on }, btns — его кнопки в конце. Стрелка — отдельной кнопкой: нажатие на саму плитку сбрасывает выбор
+  // У платежей видно три ряда, остальное прокруткой. Пункты списка — { v, label, on }, btns — его кнопки в конце. Стрелка — отдельной кнопкой: нажатие на саму плитку сбрасывает выбор
   function chips(key, items, act, k, btns) {
     const fix = S.fix === key, one = key !== 'curs' && !fix && !S.open[key] && items.find(x => x.on);
-    return `<div class="chips${fix ? ' fixing' : ''}" data-list="${key}">` +
+    return `<div class="chips${key === 'regular' && !one ? ' roll' : ''}${fix ? ' fixing' : ''}" data-list="${key}">` +
       (one ? [one] : items).map(x => chip(act, x.v, x.label, x.on, k)).join('') + (one ? chip('unfold', key, DOWN, false, '', 'Показать список') : btns) + '</div>';
   }
 
@@ -325,8 +325,9 @@
           `<button id="save" class="btn" data-act="saveReg"${S.busy || !complete() ? ' disabled' : ''}>Сохранить</button>` +
           '<button class="btn danger" data-act="unreg">Удалить</button>';
       }
-      h += dateRow() + field('amount', 'Сумма') + '<div style="margin-top:8px">' + list('curs') + '</div>' +
-        (S.edit ? '' : kindHtml()) + (S.pick === 'new' ? text('name', 'Название платежа', 'например, Интернет', 60) : '') +
+      // «Вид» раньше суммы: платёж её заполняет
+      h += dateRow() + (S.edit ? '' : kindHtml()) + (S.pick === 'new' ? text('name', 'Название платежа', 'например, Интернет', 60) : '') +
+        field('amount', 'Сумма') + '<div style="margin-top:8px">' + list('curs') + '</div>' +
         '<label>Чем платил</label>' + list('sources') +
         (card ? field('charged', 'Списано с карты, ' + card) : '') +
         '<label>Категория</label>' + list('cats') +
@@ -554,7 +555,7 @@
       S.fix = on ? key : '';
       S.ed = null;
       render();
-      reveal(key); // у платежей поля расхода над списком пропадают и возвращаются
+      reveal(key); // у платежей дата над списком пропадает и возвращается
     },
     item: (name, key) => { const x = S.d[key].find(y => y.name === name); S.ed = { key, old: x.name, name: x.name, emoji: x.emoji }; render(); toView(document.getElementById('ed-name')); },
     saveItem: () => {
@@ -624,10 +625,11 @@
 
   // Если el и так на экране, страница стоит на месте
   const toView = el => el?.scrollIntoView({ block: 'nearest' });
-  // Список открылся или свернулся: на экране выбранный пункт, а если его нет — начало списка. Конец длинного списка листают
+  // Список открылся или свернулся: на экране выбранный пункт, а если его нет — начало списка. Конец длинного списка листают.
+  // У платежей вместо начала — сам список: он невысокий, а место внутри него остаётся прежним
   function reveal(key) {
     const el = $app.querySelector(`[data-list=${key}]`);
-    toView(el?.querySelector('.on') || el?.firstElementChild);
+    toView(el?.querySelector('.on') || (el?.matches('.roll') ? el : el?.firstElementChild));
   }
   function fold(key, open) { S.open[key] = open; render(); reveal(key); }
   // Открыть календарь на месяце m, пусто — закрыть. at — на какую кнопку вернуть фокус, если нажали с клавиатуры: render создаёт их заново
@@ -639,9 +641,16 @@
     toView($app.querySelector('.cal'));
   }
 
+  // Список платежей прокручен не до конца — у этого края он тает
+  const fade = el => { el.classList.toggle('up', el.scrollTop > 0); el.classList.toggle('down', el.scrollTop + el.clientHeight < el.scrollHeight - 1); };
+  document.addEventListener('scroll', e => e.target.classList?.contains('roll') && fade(e.target), true);
+
   // Экран по состоянию S — в el: это $app или предыдущий экран под смахиванием. scroller — что прокручивать
   function draw(el, scroller) {
+    const y = el.querySelector('.roll')?.scrollTop || 0;
     el.innerHTML = S.tab === 'stats' ? statsHtml() : formHtml();
+    const roll = el.querySelector('.roll');
+    if (roll) { roll.scrollTop = y; fade(roll); }
     if (S.busy) el.querySelectorAll('button').forEach(b => (b.disabled = true));
     else if (S.stale) el.querySelectorAll(STALE).forEach(b => (b.disabled = true));
     if (S.y == null || S.edit || S.view || S.tab !== 'add') return;
