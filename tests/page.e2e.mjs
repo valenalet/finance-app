@@ -56,6 +56,7 @@ const toast = async re => {
   catch (e) { await shot('fail'); throw new Error('снимок в ' + (OUT || os.tmpdir()) + '; нет подсказки ' + re + '; на экране: ' + await page.locator('#toast').innerText() + ' | ' + errors.join('; ')); }
   await page.locator('#toast').evaluate(t => (t.hidden = true));
 };
+const unfold = (key, p = page) => p.click(`[data-act=unfold][data-v=${key}]`); // нажать на плитку, оставшуюся от списка
 const btn = (text, scope = page) => scope.locator('button', { hasText: text }).first();
 const fill = (k, v) => page.fill(`input[data-k="${k}"]`, String(v));
 const calc = () => page.locator('#calc').innerText();
@@ -83,7 +84,8 @@ assert.deepEqual(await page.locator('nav button').allInnerTexts(), ['Расхо�
 assert.equal(await page.locator('nav button.on').innerText(), 'Расход');
 assert.equal(await page.locator('nav svg').count(), 5);
 assert.equal(await page.locator('h2').count(), 0, 'у «Расхода» заголовка нет');
-assert.equal(await page.locator('main > .card:first-child > .top:first-child > .seg .chip.on').innerText(), 'Разовый', 'переключатель — первой строкой формы');
+const labels = (p = page) => p.locator('main > .card label').allInnerTexts();
+assert.deepEqual(await labels(), ['Дата', 'Сумма', 'Вид', 'Чем платил', 'Категория', 'Комментарий']);
 assert.deepEqual(await page.locator('[data-act=fix]').evaluateAll(a => a.map(b => [b.getAttribute('aria-label'), b.innerText, b.querySelectorAll('svg').length])),
   Array(3).fill(['Изменить', '', 1]), 'карандаш у списков — значок');
 await go('Пополнение');
@@ -112,25 +114,36 @@ assert.equal(await page.inputValue('input[data-k="amount"]'), '');
 if (OUT) await shot('1-form');
 assert.equal(await page.locator('#save').isDisabled(), true, 'пустая форма — «Сохранить» неактивна');
 
-// дата: «Сегодня», «Вчера», позавчера и 📅 — в нём день перед позавчера; нажал — выбран он и написан на кнопке, календарь — любая дата
-const today = await btn('Сегодня').getAttribute('data-v'), dateIn = page.locator('input[type=date]'), pick = page.locator('.datepick');
+// дата: календарь и шесть дней, сегодня справа; выбранная написана справа от слова «Дата»
+const dateIn = page.locator('input[type=date]'), chosenDate = (p = page) => p.locator('.week .chip.on'), dateText = (p = page) => p.locator('.lab b').innerText();
+const strip = (p = page) => p.locator('.week button').evaluateAll(a => a.map(b => b.innerText.replace(/\s+/, ' ')));
+const today = await chosenDate().getAttribute('data-v');
 const before = (iso, n) => new Date(Date.parse(iso) - n * 864e5).toISOString().slice(0, 10);
 const short = iso => iso.split('-').reverse().join('.');
-assert.equal(await page.locator(`.chip[data-v="${before(today, 2)}"]`).innerText(), short(before(today, 2)), 'третья — позавчера, «09.12.2026»');
-assert.equal(await pick.innerText(), '📅');
-assert.equal(await dateIn.inputValue(), before(today, 3), 'в календаре — день перед позавчера');
-assert.equal(await page.locator('.datepick.on').count(), 0, 'пока выбрано «Сегодня», календарь не подсвечен');
-await dateIn.focus();
-assert.equal(await page.locator('.datepick.on').innerText(), short(before(today, 3)), 'нажатие на 📅 выбирает эту дату и пишет её на кнопке');
-assert.equal(await page.locator('.chip.on[data-k=date]').count(), 0);
-await page.locator(`.chip[data-v="${before(today, 2)}"]`).click();
-assert.equal(await page.locator('.chip.on[data-k=date]').innerText(), short(before(today, 2)));
+assert.deepEqual([today, await strip(), await dateText()], ['2026-12-15', ['чт 10', 'пт 11', 'сб 12', 'вс 13', 'пн 14', 'вт 15'], 'Сегодня, 15 декабря']);
+assert.equal(await page.locator('.week > .datepick:first-child svg').count(), 1, 'слева — кнопка календаря');
+// календарь открыли и закрыли — дата прежняя, само поле не перерисовано: иначе календарь на iPhone закрылся бы сразу
+assert.equal(await dateIn.inputValue(), today, 'в календаре — выбранная дата');
+await dateIn.evaluate(e => { window.picker = e; e.focus(); });
+assert.equal(await page.evaluate(() => picker === document.activeElement), true);
+await dateIn.evaluate(e => e.blur());
+assert.deepEqual([await dateText(), await chosenDate().getAttribute('data-v'), await page.evaluate(() => picker.isConnected)], ['Сегодня, 15 декабря', today, true]);
+await page.locator(`.week [data-v="${before(today, 1)}"]`).click();
+assert.deepEqual([await dateText(), await dateIn.inputValue()], ['Вчера, 14 декабря', before(today, 1)]);
+await page.locator(`.week [data-v="${before(today, 2)}"]`).click();
+assert.equal(await dateText(), 'Воскресенье, 13 декабря');
+// из календаря, раньше шести дней — вместо самого старого
 await dateIn.fill(before(today, 40));
-assert.equal(await dateIn.inputValue(), before(today, 40), 'дата из календаря');
-assert.equal(await page.locator('.datepick.on').innerText(), short(before(today, 40)));
-await btn('Сегодня').click();
-assert.equal(await pick.innerText(), '📅');
-assert.equal(await dateIn.inputValue(), before(today, 3), 'выбрано «Сегодня» — в календаре снова день перед позавчера');
+assert.deepEqual([await strip(), await dateText()], [['чт 5', 'пт 11', 'сб 12', 'вс 13', 'пн 14', 'вт 15'], 'Четверг, 5 ноября']);
+assert.deepEqual([await chosenDate().count(), await chosenDate().getAttribute('data-v'), await dateIn.inputValue()], [1, before(today, 40), before(today, 40)]);
+assert.equal(await page.locator('.week > .datepick:first-child svg').count(), 1, 'кнопка календаря видна и теперь');
+if (OUT) await shot('1a-date');
+await dateIn.fill('');
+assert.equal(await dateText(), 'Четверг, 5 ноября', '«Очистить» в календаре — дата прежняя');
+await dateIn.fill('2025-12-30');
+assert.equal(await dateText(), 'Вторник, 30 декабря 2025', 'другой год');
+await page.locator(`.week [data-v="${today}"]`).click();
+assert.equal((await strip())[0], 'чт 10', 'выбрано «Сегодня» — снова шесть последних дней');
 
 // клавиатура прячется нажатием мимо полей и кнопок и клавишей ввода: у цифровой клавиатуры iPhone нет «Готово»
 const typing = () => page.evaluate(() => document.activeElement.tagName === 'INPUT');
@@ -162,7 +175,8 @@ assert.equal(await page.locator('input[data-k="amount"]').inputValue(), '', 'п�
 // в сумму буквы не попадают
 await fill('amount', '2a6,6б');
 assert.equal(await page.locator('input[data-k="amount"]').inputValue(), '26,6');
-assert.match(await btn('THB').innerText(), /🇹🇭 THB/, 'эмодзи валюты — из таблицы');
+const coins = (p = page) => p.locator('[data-k=cur]').evaluateAll(a => a.map(b => [b.textContent, b.querySelector('.coin circle')?.getAttribute('fill')]));
+assert.deepEqual(await coins(), [['฿THB', '#ef8f1f'], ['$USD', '#2f9e6e'], ['₽RUB', '#3b7dd8']], 'монеты вместо флагов из таблицы');
 // картой в другой валюте: поле «Списано» без подсказки внутри и курс
 await fill('amount', '266');
 await btn('Карта USD').click();
@@ -183,6 +197,7 @@ await toast(/Категория «Кофе» добавлена/);
 assert.equal(await page.locator('.chip.on', { hasText: '☕ Кофе' }).count(), 1, 'новая категория выбрана');
 if (OUT) await shot('2-expense');
 // «Изменить»: переименовать; выбранная остаётся выбранной
+await unfold('cats');
 await page.click('[data-act=fix][data-v=cats]');
 assert.equal(await page.locator('[data-act=add][data-v=cats]').count(), 1, '＋ виден и в режиме «Изменить»');
 await page.locator('.chip[data-act=item]', { hasText: 'Кофе' }).click();
@@ -199,7 +214,8 @@ await page.fill('input.emoji', '🇪🇺');
 await page.fill('#ed-name', 'eur');
 await page.click('[data-act=saveItem]');
 await toast(/Валюта «EUR» добавлена/);
-assert.equal(await page.locator('.chip.on', { hasText: '🇪🇺 EUR' }).count(), 1);
+assert.deepEqual((await coins())[3], ['€EUR', '#7a8594'], 'знак новой валюты знает браузер');
+assert.equal(await page.locator('.chip.on', { hasText: 'EUR' }).count(), 1);
 await page.click('[data-act=fix][data-v=curs]');
 await page.locator('.chip[data-act=item]', { hasText: 'EUR' }).click();
 await page.click('[data-act=delItem]');
@@ -253,7 +269,7 @@ assert.equal(await page.locator('#save').count(), 1, 'форма — и до в�
 // цвет и знак четырёх обычных способов; кружок — только у купюры
 assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('[data-k=source]')].map(b => [b.textContent, b.querySelector('rect').getAttribute('fill'), b.querySelectorAll('circle').length])),
   [['$Карта USD', '#2f9e6e', 0], ['₽Карта RUB', '#3b7dd8', 0], ['฿Карта THB', '#ef8f1f', 0], ['Наличные', '#7a8594', 1]]);
-assert.equal(await page.locator('.top .chip', { hasText: 'Вывоз мусора' }).count(), 1, 'список платежей — под переключателем');
+assert.equal(await page.locator('.panel .chip', { hasText: 'Вывоз мусора' }).count(), 1, 'список платежей — в блоке под «Видом»');
 assert.equal(await page.locator('text=Регулярные платежи').count(), 0);
 await page.locator('.chip', { hasText: 'Вывоз мусора' }).click();
 assert.equal(await page.locator('.chip.on', { hasText: 'RUB' }).count(), 1);
@@ -263,24 +279,26 @@ await fill('comment', 'вывоз мусора за ноябрь');
 await fill('amount', '3900');
 await btn('Наличные').click();
 // от списка осталась одна плитка; нажал на неё — снова весь, введённое на месте, и тот же платёж его не стирает
-const tiles = page.locator('.top [data-act=reg]:not([data-v=new])'), chosen = page.locator('.top [data-act=pays]');
+const tiles = page.locator('.panel [data-act=reg]:not([data-v=new])'), chosen = page.locator('.panel [data-act=unfold]');
 assert.deepEqual([await tiles.count(), await chosen.innerText()], [0, '💡 Вывоз мусора']);
 if (OUT) await shot('2a-regular-picked');
+await unfold('cats');
 await page.click('[data-act=fix][data-v=cats]');
 assert.equal(await chosen.count(), 1, 'карандаш у категорий список платежей не раскрывает');
 await chosen.click();
-await page.locator('.pays .on').click();
+await page.locator('.panel .roll .on').click();
 assert.equal(await page.inputValue('input[data-k="amount"]'), '3900', 'и ввод при нём не теряется');
 await page.click('[data-act=fix][data-v=cats]');
 await chosen.click();
 assert.ok(await tiles.count() > 5);
-assert.match(await page.locator('.pays .on').innerText(), /Вывоз мусора/);
-await page.locator('.pays .on').click();
+assert.match(await page.locator('.panel .roll .on').innerText(), /Вывоз мусора/);
+await page.locator('.panel .roll .on').click();
 assert.equal(await tiles.count(), 0);
 assert.deepEqual([await page.inputValue('input[data-k="amount"]'), await page.inputValue('input[data-k="comment"]')], ['3900', 'вывоз мусора за ноябрь']);
 await chosen.click();
 await tiles.filter({ hasText: 'Газ' }).click();
 assert.deepEqual([await chosen.innerText(), await page.inputValue('input[data-k="comment"]')], ['💡 Газ', 'Газ'], 'другой платёж — другая заготовка');
+assert.equal(await page.inputValue('input[data-k="amount"]'), '', 'сумма прежнего платежа новому не подходит');
 await chosen.click();
 await tiles.filter({ hasText: 'Вывоз мусора' }).click();
 await fill('comment', 'вывоз мусора за ноябрь');
@@ -298,9 +316,10 @@ await page.click('#save');
 await toast(/«Интернет» в регулярных/);
 assert.match(await page.locator('.chip', { hasText: 'Интернет' }).innerText(), /700 THB/);
 if (OUT) await shot('2b-regular');
-// «Изменить»: поля самого платежа, «Сохранить» и «Удалить»
+// «Изменить»: поля самого платежа, «Сохранить» и «Удалить»; начатый расход ждёт
+await fill('comment', 'начатый');
 await page.click('[data-act=fix][data-v=regular]');
-await page.locator('.top + .hint', { hasText: 'Нажми на платёж' }).waitFor();
+await page.locator('.panel + .hint', { hasText: 'Нажми на платёж' }).waitFor();
 if (OUT) await shot('2d-regular-hint');
 await page.locator('.chip', { hasText: 'Интернет' }).click();
 assert.equal(await page.inputValue('input[data-k="name"]'), 'Интернет');
@@ -309,19 +328,62 @@ if (OUT) await shot('2c-regular-fix');
 await page.click('#save');
 await toast(/Платёж «Интернет» сохранён/);
 assert.match(await page.locator('.chip', { hasText: 'Интернет' }).innerText(), /750 THB/);
-assert.equal(await page.locator('[data-k="comment"]').count(), 1, 'после «Сохранить» — снова форма расхода');
+assert.equal(await page.inputValue('input[data-k="comment"]'), 'начатый', 'после «Сохранить» — снова форма расхода');
 await page.click('[data-act=fix][data-v=regular]');
 await page.locator('.chip', { hasText: 'Интернет' }).click();
 await page.click('[data-act=unreg]');
 await toast(/«Интернет» удалён из регулярных/);
 assert.equal(await page.locator('.chip', { hasText: 'Интернет' }).count(), 0);
 assert.equal(await page.locator('.fixing').count(), 0);
+assert.equal(await page.inputValue('input[data-k="comment"]'), 'начатый');
+await fill('comment', '');
 // ＋ из режима «Изменить» — выход из него к новому платежу
 await page.click('[data-act=fix][data-v=regular]');
 await page.click('[data-act=reg][data-v=new]');
 assert.equal(await page.locator('.fixing').count(), 0);
 assert.equal(await page.locator('input[data-k="name"]').count(), 1, 'поле «Название платежа»');
 await btn('Разовый').click();
+
+// «Чем платил» и «Категория» сворачиваются так же; открыли снова — введённое на месте, тот же пункт опять сворачивает
+const listed = (key, p = page) => p.locator(`[data-list=${key}] > .chip`).allTextContents();
+await fill('amount', '15');
+await page.keyboard.press('Enter');
+await page.locator('nav').waitFor();
+assert.ok((await listed('sources')).length === 4 && (await listed('cats')).length > 10);
+await btn('Карта USD').click();
+await fill('charged', '0,5');
+await page.keyboard.press('Enter');
+await btn('Подписки').click();
+assert.deepEqual([await listed('sources'), await listed('cats')], [['$Карта USD'], ['📺 Подписки']]);
+assert.equal(await page.locator('[data-act=fix]').count(), 1, '＋ и карандаш — только у открытого списка');
+await unfold('sources');
+assert.deepEqual([(await listed('sources')).length, await listed('cats')], [4, ['📺 Подписки']]);
+await page.locator('[data-list=sources] .on').click();
+assert.deepEqual([await listed('sources'), await page.inputValue('input[data-k="charged"]'), await page.inputValue('input[data-k="amount"]')], [['$Карта USD'], '0,5', '15']);
+await unfold('cats');
+await page.locator('[data-list=cats] [data-v="Связь"]').click();
+assert.deepEqual(await listed('cats'), ['📱 Связь']);
+// начатая форма короче пустой: правка её сотрёт, а вернуться надо всё равно к той же записи
+await more.click();
+const topOf = (id, p = page) => item(id, p).evaluate(e => e.getBoundingClientRect().top);
+// запись — внизу экрана, над меню: ниже есть куда прокрутить, иначе ошибку спрятал бы конец страницы
+const spotOf = async (id, p = page) => {
+  await item(id, p).evaluate(e => scrollBy(0, e.getBoundingClientRect().top - innerHeight + 140));
+  assert.ok(await p.evaluate(() => document.documentElement.scrollHeight - innerHeight - scrollY) > 20);
+  return topOf(id, p);
+};
+await page.setViewportSize({ width: 375, height: 400 });
+const wasTop = await spotOf(8);
+await item(8).click();
+await page.click('[data-act=edit]');
+assert.deepEqual([await listed('sources'), await listed('cats')], [['$Карта USD'], ['🛒 Продукты']], 'в правке — тоже плитки');
+assert.deepEqual(await labels(), ['Дата', 'Сумма', 'Чем платил', 'Списано с карты, USD', 'Категория', 'Комментарий'], 'в правке «Вида» нет');
+await btn('Отмена').click();
+await page.click('[aria-label="Назад"]');
+assert.ok((await listed('cats')).length > 10, 'форма снова пустая и длиннее');
+assert.ok(Math.abs(await topOf(8) - wasTop) < 2, `запись на том же месте экрана: было ${wasTop}, стало ${await topOf(8)}`);
+await page.setViewportSize({ width: 375, height: 760 });
+await more.click();
 
 // история раздела свёрнута, в ней только его записи: исправить, отменить, удалить
 assert.equal(await page.locator('.day').count(), 0, 'свёрнута');
@@ -369,18 +431,31 @@ await more.click();
 y = await openItem(11);
 await page.click('[data-act=edit]');
 assert.equal(await title(), 'Изменить #11');
-assert.equal(await page.locator('.seg').count(), 0);
 assert.equal(await more.count(), 0, 'у исправляемой записи истории нет');
 assert.equal(await page.locator('input[data-k="amount"]').inputValue(), '350');
 if (OUT) await shot('4c-edit');
 await fill('amount', '1');
 await page.keyboard.press('Enter');
+asked = '';
 await btn('Отмена').click();
+assert.equal(asked, '', '«Отмена» закрывает без вопроса');
 assert.match(await title(), /Рестораны/);
 assert.match(await page.locator('.two').innerText(), /350 THB[^]*Комментарий\s+Тест/, '«Отмена» ничего не меняет');
 await page.click('[data-act=edit]');
+await fill('amount', '350,0'); // то же число
+await page.keyboard.press('Enter');
 await page.click('[aria-label="Назад"]');
-assert.equal(await page.locator('.stamp').innerText(), 'Расход #11', '«Назад» из формы — в карточку');
+assert.deepEqual([await page.locator('.stamp').innerText(), asked], ['Расход #11', ''], '«Назад» из неизменённой формы — сразу в карточку');
+// изменили — «Назад» спрашивает
+await page.click('[data-act=edit]');
+await page.locator(`.week [data-v="${before(today, 1)}"]`).click();
+yes = false;
+await page.click('[aria-label="Назад"]');
+yes = true;
+assert.match(asked, /Закрыть без сохранения/);
+assert.deepEqual([await title(), await dateText()], ['Изменить #11', 'Вчера, 14 декабря'], 'ответили «нет» — форма как была');
+await page.click('[aria-label="Назад"]');
+assert.equal(await page.locator('.stamp').innerText(), 'Расход #11');
 await page.click('[aria-label="Назад"]');
 await samePlace(y, 'после правки');
 await openItem(11);
@@ -471,9 +546,9 @@ await openItem(1);
 await go('Пополнение');
 assert.equal(await page.locator('h2', { hasText: 'Исправить' }).count(), 0, 'повторное нажатие на раздел закрывает исправление');
 await openItem(1);
-assert.equal(await page.locator('.dates .chip.on').getAttribute('data-v'), yesterday);
+assert.equal(await page.locator('.week .chip.on').getAttribute('data-v'), yesterday);
 await go('Расход');
-assert.equal(await page.locator('.dates .chip.on').getAttribute('data-v'), today);
+assert.equal(await page.locator('.week .chip.on').getAttribute('data-v'), today);
 await go('Снятие');
 assert.equal(await page.locator('.day').count(), 0, 'в новом разделе история свёрнута');
 await more.click();
@@ -542,7 +617,7 @@ wait = 2500;
 await p2.reload();
 await p2.locator('#save').waitFor();
 assert.equal(await stale(), 1, 'форма из кэша, сервер ещё не ответил');
-assert.ok(await p2.locator('.dates button').first().isDisabled() && await p2.locator('.datepick input').isDisabled(), 'дата неактивна');
+assert.ok(await p2.locator('.week button').first().isDisabled() && await p2.locator('.datepick input').isDisabled(), 'дата неактивна');
 await btn('Наличные', p2).click();
 await p2.locator('button[data-k="cat"]').first().click();
 await p2.click('input[data-k="amount"]');
@@ -552,7 +627,7 @@ if (OUT) await p2.screenshot({ path: path.join(OUT, 'finance-7-stale.png') });
 await p2.locator('body:not(.stale)').waitFor();
 assert.equal(await p2.evaluate(() => document.activeElement.dataset.k), 'amount', 'ответ сервера не закрыл ввод');
 assert.equal(await p2.locator('#save').isDisabled(), false, '«Сохранить» ожила');
-assert.equal(await p2.locator('.dates button').first().isDisabled(), false, 'дата ожила');
+assert.equal(await p2.locator('.week button').first().isDisabled(), false, 'дата ожила');
 // с прошлого запуска наступил новый день — «Сегодня» сдвигается на него
 const next = new Date(Date.parse(LOAD.today + 'T00:00:00Z') + 864e5).toISOString().slice(0, 10);
 reply = { ok: true, result: Object.assign({}, LOAD, { today: next }) };
@@ -570,7 +645,20 @@ await btn('Отмена', p2).click();
 await p2.locator('body:not(.stale)').waitFor();
 assert.deepEqual(await p2.locator('.tool').evaluateAll(a => a.map(b => b.disabled)), [false, false], 'корзина ожила, карточка открыта');
 await p2.click('[aria-label="Назад"]');
-assert.equal(await p2.locator('.dates .chip.on').getAttribute('data-v'), next);
+assert.equal(await p2.locator('.week .chip.on').getAttribute('data-v'), next);
+// Новый год: у дней полосы года нет, у даты из календаря — есть
+reply = { ok: true, result: Object.assign({}, LOAD, { today: '2027-01-01' }) };
+await p2.reload();
+await p2.locator('body:not(.stale) #save').waitFor();
+assert.equal(await dateText(p2), 'Сегодня, 1 января');
+await p2.click('.week [data-v="2026-12-31"]');
+assert.equal(await dateText(p2), 'Вчера, 31 декабря');
+await p2.click('.week [data-v="2026-12-30"]');
+assert.equal(await dateText(p2), 'Среда, 30 декабря');
+await p2.fill('input[type=date]', '2026-12-22');
+assert.deepEqual([await dateText(p2), (await strip(p2))[0]], ['Вторник, 22 декабря 2026', 'вт 22']);
+await p2.fill('input[type=date]', '2027-01-05');
+assert.deepEqual([await dateText(p2), (await strip(p2))[0]], ['Вторник, 5 января', 'вт 5'], 'будущая дата — тоже в полосе');
 // таблицу правят руками: HTML и длинная ссылка, несуществующая дата, опечатка в типе, залог без статуса
 const odd = structuredClone(LOAD), one = odd.recent.find(o => o.type === 'Расход' && o.data);
 Object.assign(one, { date: '2026-13-45', comment: '<img src=x>https://example.test/' + 'a'.repeat(80) });
@@ -579,6 +667,10 @@ odd.recent.push(Object.assign({}, one, { id: 900, type: 'Росход', date: ''
 odd.regular = Array.from({ length: 14 }, (_, i) => ({ id: 50 + i, name: 'Платёж ' + i, cat: 'ЖКХ', cur: 'THB', plan: 0 }));
 odd.regular[0] = { id: 50, name: 'Абонемент в бассейн и тренажёрный зал у дома', cat: 'ЖКХ', cur: 'THB', plan: 12500 };
 odd.sources = [['Карта USD', '💳'], ['Карта EUR', '💳'], ['Карта THB', '🏦'], ['Наличные', '💵']].map(([name, emoji]) => ({ name, emoji }));
+odd.regular[2] = { id: 52, name: 'Хостинг', cat: 'Подписки', cur: 'USD', plan: 20 };
+// валюты: пустой эмодзи, свой эмодзи, знак из букв, не код
+odd.curs = [['THB', ''], ['USD', '💰'], ['CHF', '🇨🇭'], ['<b>', '']].map(([name, emoji]) => ({ name, emoji }));
+odd.cats = odd.cats.concat(Array.from({ length: 12 }, (_, i) => ({ name: 'Категория ' + i, emoji: '' })), { name: 'Очень длинная категория почти в 40 букв', emoji: '📦' });
 odd.deposits.push({ id: 90, name: 'Шлем', amount: 500, cur: 'THB', status: '', date: '', returnedAt: '' });
 reply = { ok: true, result: odd }; wait = 0;
 await p2.reload();
@@ -617,32 +709,180 @@ assert.equal(await p2.locator('.item', { hasText: 'Шлем' }).locator('button'
 await p2.click('[data-act=hist]');
 assert.equal(await p2.locator('.day + .card', { hasText: 'Шлем' }).count(), 0);
 await go('Расход', p2);
-// карты и купюра нарисованы, знак — из названия, незнакомая валюта без знака, свой эмодзи как есть
+// карты и купюра нарисованы, знак — по валюте из названия, свой эмодзи как есть
 assert.deepEqual(await p2.locator('[data-k=source]').evaluateAll(a => a.map(b => [b.querySelectorAll('.bank').length, b.textContent])),
-  [[1, '$Карта USD'], [1, 'Карта EUR'], [0, '🏦 Карта THB'], [1, 'Наличные']]);
+  [[1, '$Карта USD'], [1, '€Карта EUR'], [0, '🏦 Карта THB'], [1, 'Наличные']]);
 await btn('Регулярный', p2).click();
-const box = await p2.locator('.pays').evaluate(e => [e.clientHeight, e.scrollHeight > e.clientHeight, e.className]);
-assert.deepEqual(box, [158, true, 'chips pays down'], 'лишние платежи — прокруткой');
-const sizes = await p2.locator('.pays [data-act=reg]:not([data-v=new])').evaluateAll(a => a.map(b => [b.offsetHeight, b.offsetWidth]));
+const box = await p2.locator('.panel .roll').evaluate(e => [e.clientHeight, e.scrollHeight > e.clientHeight, e.className]);
+assert.deepEqual(box, [158, true, 'chips roll down'], 'лишние платежи — прокруткой');
+const sizes = await p2.locator('.panel .roll > .chip').evaluateAll(a => a.map(b => [b.offsetHeight, b.offsetWidth, b.parentNode.clientWidth]));
 assert.deepEqual([...new Set(sizes.map(s => s[0]))], [40], 'высота одна');
-assert.ok(sizes[0][1] === 210 && sizes[1][1] < 150, 'длина по тексту, но не шире 210');
-assert.ok(await p2.locator('.pays b').evaluate(e => e.getBoundingClientRect().right < e.parentNode.getBoundingClientRect().right), 'сумма у длинного названия видна');
+assert.ok(sizes[0][1] === sizes[0][2] && sizes[1][1] < 150, 'длина по тексту, но не шире блока: ' + sizes.slice(0, 2));
+assert.ok(await p2.locator('.panel .roll b').first().evaluate(e => e.getBoundingClientRect().right < e.parentNode.getBoundingClientRect().right), 'сумма у длинного названия видна');
 // выбрал из конца списка, открыл снова — выбранный на виду; в режиме «Изменить» список не прыгает в начало
-await p2.locator('.pays .chip', { hasText: 'Платёж 9' }).click();
-await p2.locator('.top [data-act=pays]').click();
-await p2.locator('.pays.up.down').waitFor({ timeout: 2000 });
-const [over, under] = await p2.locator('.pays .on').evaluate(e => { const a = e.getBoundingClientRect(), b = e.parentNode.getBoundingClientRect(); return [a.top - b.top, b.bottom - a.bottom]; });
+await p2.locator('.panel .roll .chip', { hasText: 'Платёж 9' }).click();
+await unfold('regular', p2);
+await p2.locator('.panel .roll.up.down').waitFor({ timeout: 2000 });
+const [over, under] = await p2.locator('.panel .roll .on').evaluate(e => { const a = e.getBoundingClientRect(), b = e.parentNode.getBoundingClientRect(); return [a.top - b.top, b.bottom - a.bottom]; });
 assert.ok(over >= 22 && under >= 22, 'выбранный не тает у края: ' + [over, under]);
-await p2.locator('.pays .chip', { hasText: 'Платёж 13' }).click();
-await p2.locator('.top [data-act=pays]').click();
-await p2.locator('.pays.up').waitFor({ timeout: 2000 });
-const top = () => p2.locator('.pays').evaluate(e => e.scrollTop);
+await p2.locator('.panel .roll .chip', { hasText: 'Платёж 13' }).click();
+await unfold('regular', p2);
+await p2.locator('.panel .roll.up').waitFor({ timeout: 2000 });
+const top = (key = 'regular') => p2.locator(`.roll[data-list=${key}]`).evaluate(e => e.scrollTop);
 await p2.click('[data-act=fix][data-v=regular]');
 const was = await top();
-await p2.locator('.pays .chip', { hasText: 'Платёж 13' }).click();
+await p2.locator('.panel .roll .chip', { hasText: 'Платёж 13' }).click();
 assert.ok(was > 50 && await top() === was, 'место в списке сохранилось');
-assert.equal(await p2.locator('.pays [data-act=reg]:not([data-v=new])').count(), 14, 'в «Изменить» виден весь список');
+assert.equal(await p2.locator('.panel .roll > .chip').count(), 14, 'в «Изменить» виден весь список');
 await btn('Разовый', p2).click();
+// «Вид»: «Регулярный» открывает список, ещё раз, ничего не выбрав, — снова «Разовый»; введённое руками на месте
+const kind = async () => [await p2.locator('[data-act=mode].on').innerText(), await p2.locator('.panel .chip').count(), await p2.locator('[data-act=mode][data-v="1"] svg path').evaluateAll(a => (a[0] ? (/9\.5l/.test(a[0].getAttribute('d')) ? '⌄' : '⌃') : ''))];
+const typed = async () => [await p2.inputValue('input[data-k="amount"]'), await p2.locator('[data-k=cur].on').getAttribute('data-v'), (await listed('cats', p2)).join().slice(0, 12), await p2.inputValue('input[data-k="comment"]')];
+const set = async (k, v) => { await p2.fill(`input[data-k="${k}"]`, v); await p2.keyboard.press('Enter'); await p2.locator('nav').waitFor(); };
+const regular = p2.locator('[data-act=mode][data-v="1"]'), payment = name => p2.locator('.panel [data-act=reg]', { hasText: name });
+await set('amount', '100');
+await set('comment', 'своё');
+await p2.locator('[data-list=cats] [data-v="Продукты"]').click();
+const own = ['100', 'THB', '🛒 Продукты', 'своё'];
+assert.deepEqual([await kind(), await typed()], [['Разовый', 0, '⌄'], own]);
+await regular.click();
+assert.deepEqual([await kind(), await typed()], [['Регулярный', 16, '⌃'], own]);
+await regular.click();
+assert.deepEqual([await kind(), await typed()], [['Разовый', 0, '⌄'], own]);
+// выбрали платёж: вписанные сумму и комментарий не меняет; «Регулярный» открывает и сворачивает список, «Разовый» убирает подставленное
+await regular.click();
+await payment('Хостинг').click();
+const hosting = ['100', 'USD', '📺 Подписки', 'своё'];
+assert.deepEqual([await kind(), await typed(), await listed('regular', p2)], [['Регулярный', 1, ''], hosting, ['📺 Хостинг20 USD']]);
+await regular.click();
+assert.deepEqual([await kind(), await typed()], [['Регулярный', 16, '⌃'], hosting]);
+await regular.click();
+assert.deepEqual([await kind(), await typed()], [['Регулярный', 1, ''], hosting]);
+await btn('Разовый', p2).click();
+assert.deepEqual([await kind(), await typed()], [['Разовый', 0, '⌄'], own]);
+// сумма и комментарий пустые — подставляет, другой платёж заменяет их на свои; поправили руками — остаётся
+await set('amount', '');
+await set('comment', '');
+await regular.click();
+await payment('Хостинг').click();
+assert.deepEqual(await typed(), ['20', 'USD', '📺 Подписки', 'Хостинг']);
+await unfold('regular', p2);
+await payment('Абонемент').click();
+assert.deepEqual((await typed()).slice(0, 3), ['12500', 'THB', '💡 ЖКХ']);
+assert.match((await typed())[3], /^Абонемент/);
+await set('comment', 'за январь');
+await btn('Разовый', p2).click();
+assert.deepEqual(await typed(), ['', 'THB', '🛒 Продукты', 'за январь']);
+// «Списано с карты» остаётся, пока сумма и валюта те же
+await set('amount', '20');
+await p2.locator('[data-k=cur][data-v=USD]').click();
+await p2.locator('[data-k=source]', { hasText: 'Карта THB' }).click();
+await set('charged', '700');
+await regular.click();
+await payment('Хостинг').click();
+assert.equal(await p2.inputValue('input[data-k="charged"]'), '700');
+await set('amount', '');
+await unfold('regular', p2);
+await payment('Платёж 1').first().click(); // в THB, картой THB: списывать нечего
+await unfold('regular', p2);
+await payment('Хостинг').click();
+assert.deepEqual([await p2.inputValue('input[data-k="amount"]'), await p2.inputValue('input[data-k="charged"]')], ['20', ''], 'другая сумма — «Списано» стёрто');
+// сумма и валюта — вместе: исправленные под платежом «Разовый» не трогает, вписанные до него платёж не меняет, стёртую подставляет
+const clean = async () => { await go('Залог', p2); await go('Расход', p2); await btn('Разовый', p2).click(); await p2.locator('[data-k=cur][data-v=THB]').click(); }; // раздел сменили — валюта прежняя
+const sum = async () => (await typed()).slice(0, 2).join(' ');
+await clean();
+await set('amount', '100');
+await regular.click();
+await payment('Хостинг').click();
+await set('amount', '20');
+await btn('Разовый', p2).click();
+assert.equal(await sum(), '20 USD');
+await regular.click();
+await payment('Абонемент').click();
+assert.equal(await sum(), '20 USD');
+// платёж за платежом: «25», исправленное под первым, второму не подходит, а вписанное до первого — подходит
+await clean();
+await regular.click();
+await payment('Хостинг').click();
+await set('amount', '25');
+await unfold('regular', p2);
+await payment('Абонемент').click();
+assert.equal(await sum(), '12500 THB');
+await clean();
+await set('amount', '100');
+await regular.click();
+await payment('Хостинг').click();
+await set('amount', '30');
+await unfold('regular', p2);
+await payment('Абонемент').click();
+assert.equal(await sum(), '30 THB');
+await set('amount', '');
+await unfold('regular', p2);
+await payment('Хостинг').click();
+assert.equal(await sum(), '20 USD');
+// «Списано с карты» возвращается вместе с прежней суммой, а с другой картой стирается
+await clean();
+await set('amount', '266');
+await p2.locator('[data-k=source]', { hasText: 'Карта USD' }).click();
+await set('charged', '7,99');
+await regular.click();
+await payment('Хостинг').click();
+await btn('Разовый', p2).click();
+assert.deepEqual([await sum(), await p2.inputValue('input[data-k="charged"]')], ['266 THB', '7,99']);
+await unfold('sources', p2);
+await p2.locator('[data-k=source]', { hasText: 'Карта EUR' }).click();
+assert.equal(await p2.inputValue('input[data-k="charged"]'), '', 'списано было с другой карты');
+// выбрали категорию, когда открыт редактор новой, — он закрывается вместе со списком
+await p2.click('[data-act=add][data-v=cats]');
+await p2.fill('#ed-name', 'Кофе');
+await p2.locator('[data-list=cats] [data-v="Продукты"]').click();
+assert.equal(await p2.locator('#ed-name').count(), 0);
+// карандаш у платежей — форма расхода ждёт
+await set('comment', 'своё');
+await regular.click();
+await p2.click('[data-act=fix][data-v=regular]');
+await payment('Хостинг').click();
+await p2.click('[data-act=fix][data-v=regular]');
+assert.deepEqual(await typed(), ['266', 'THB', '🛒 Продукты', 'своё']);
+// ＋ — название сразу под блоком, введённое на месте
+await regular.click();
+await set('amount', '55');
+await regular.click();
+await payment('Хостинг').click();
+await set('amount', '55');
+await unfold('regular', p2);
+await p2.click('[data-act=reg][data-v=new]');
+assert.equal(await p2.locator('.panel + label + .inp input[data-k="name"]').evaluate(e => e === document.activeElement), true);
+await p2.keyboard.press('Enter');
+assert.deepEqual([(await kind())[0], await p2.inputValue('input[data-k="amount"]')], ['Регулярный', '55']);
+if (OUT) await p2.screenshot({ path: path.join(OUT, 'finance-2e-kind.png') });
+await go('Залог', p2);
+await go('Расход', p2);
+await btn('Разовый', p2).click();
+// категории: те же три ряда; место в списке переживает нажатия в других полях
+assert.deepEqual(await p2.locator('.roll[data-list=cats]').evaluate(e => [e.clientHeight, e.className]), [158, 'chips roll down']);
+assert.ok(await p2.locator('[data-v^="Очень длинная"]').evaluate(e => e.offsetWidth <= e.parentNode.clientWidth), 'длинная категория не шире формы');
+await p2.locator('.roll[data-list=cats]').evaluate(e => (e.scrollTop = 190));
+await btn('Наличные', p2).click();
+await p2.locator('.week button').first().click();
+assert.equal(await top('cats'), 190);
+// выбрали пункт, когда начало списка уже выше экрана, — плитка и поле под ней на экране
+const visible = loc => loc.evaluate(e => { const a = e.getBoundingClientRect(); return a.top >= 0 && a.bottom <= document.querySelector('nav').getBoundingClientRect().top; });
+await p2.setViewportSize({ width: 375, height: 360 }); // чтобы форма была длиннее экрана
+await p2.locator('.roll[data-list=cats]').evaluate(e => scrollBy(0, e.getBoundingClientRect().top + 110));
+assert.ok(await p2.locator('.roll[data-list=cats]').evaluate(e => e.getBoundingClientRect().top < -100));
+await p2.locator('.roll [data-v="Категория 1"]').evaluate(e => e.click());
+assert.ok(await visible(p2.locator('[data-act=unfold][data-v=cats]')) && await visible(p2.locator('input[data-k="comment"]')), 'плитка и «Комментарий» на экране');
+// открыли — выбранный на виду, не под меню; свернули — плитка там же, где была
+await p2.locator('[data-act=unfold][data-v=cats]').evaluate(e => scrollBy(0, e.getBoundingClientRect().top - 60));
+const [still, tileAt] = await p2.evaluate(() => [scrollY, document.querySelector('[data-list=cats]').getBoundingClientRect().top]);
+await unfold('cats', p2);
+await p2.locator('.roll[data-list=cats].up').waitFor({ timeout: 2000 });
+assert.ok(await visible(p2.locator('.roll[data-list=cats] .on')) && await visible(p2.locator('.roll[data-list=cats]')));
+await p2.locator('.roll[data-list=cats] .on').click();
+assert.deepEqual(await p2.evaluate(() => [scrollY, document.querySelector('[data-list=cats]').getBoundingClientRect().top]), [still, tileAt], 'страница не прыгает');
+await p2.setViewportSize({ width: 375, height: 760 });
+assert.deepEqual(await coins(p2), [['฿THB', '#ef8f1f'], ['💰 USD', undefined], ['CHFCHF', '#7a8594'], ['<b>', '#7a8594']], 'монета — вместо флага и пустого эмодзи');
 // сервер отказал в записи — ввод остаётся, и после похода в статистику тоже
 await go('Расход', p2);
 await p2.click('[data-act=hist]');
@@ -693,21 +933,187 @@ await p2.locator('text=Не загрузилось: Нет доступа').wait
 assert.equal(await p2.locator('nav').isHidden(), true);
 assert.equal(await p2.evaluate(() => localStorage.length), 0, 'кэш стёрт');
 
+// смахивание вправо — то же «Назад». Касания настоящие, через браузер; пауза между ними — иначе любое движение «быстрое»
+const touchCtx = await browser.newContext({ viewport: { width: 375, height: 500 }, hasTouch: true, isMobile: true });
+await touchCtx.clock.setFixedTime('2026-12-15T12:00:00');
+const fingers = async p => {
+  const cdp = await p.context().newCDPSession(p);
+  const send = (type, ...pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
+  return { send, up: () => send('touchEnd'),
+    drag: async (from, to, pause = 40) => {
+      await send('touchStart', from);
+      for (let i = 1; i <= 8; i++) { await send('touchMove', from.map((a, j) => a + (to[j] - a) * i / 8)); await p.waitForTimeout(pause); }
+    } };
+};
+const p4 = await touchCtx.newPage();
+p4.on('pageerror', e => errors.push('p4 pageerror: ' + e.message));
+let asked4 = '', yes4 = true;
+p4.on('dialog', d => { asked4 = d.message(); return yes4 ? d.accept() : d.dismiss(); });
+await p4.goto(SITE + '/app/');
+await p4.locator('#save').waitFor();
+const { send, up, drag } = await fingers(p4);
+const sheet = () => p4.evaluate(() => [Math.round(document.getElementById('app').getBoundingClientRect().left), document.querySelectorAll('.under').length]);
+const landed = () => p4.locator('body:not(.swipe)').waitFor({ timeout: 2000 });
+const navAt = () => p4.locator('nav').evaluate(e => { const a = e.getBoundingClientRect(); return [a.top, a.width]; });
+await drag([100, 300], [300, 300]);
+assert.deepEqual(await sheet(), [0, 0], 'в самом разделе смахивать нечего');
+await up();
+await p4.tap('[data-act=hist]');
+const spot = await spotOf(8, p4), navWas = await navAt();
+await item(8, p4).tap();
+// не дотянул — экран вернулся; движение началось на карандаше — он не нажат
+const pen = await p4.locator('.tool[data-act=edit]').evaluate(b => { const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+await drag(pen, [pen[0] + 60, pen[1]]);
+assert.deepEqual(await sheet(), [60, 1], 'экран едет за пальцем, под ним — предыдущий');
+assert.deepEqual(await navAt(), navWas, 'нижнее меню стоит');
+assert.ok(Math.abs(await p4.locator('.under .item[data-v="8"]').evaluate(e => e.getBoundingClientRect().top) - spot) < 2, 'под карточкой история на том же месте');
+if (OUT) await p4.screenshot({ path: path.join(OUT, 'finance-9-swipe.png') });
+await up();
+await landed();
+assert.deepEqual([await sheet(), await p4.locator('.stamp').innerText()], [[0, 0], 'Расход #8']);
+// новое касание, пока экран возвращается, и звонок посреди движения ничего не ломают
+await drag([100, 300], [160, 300]);
+await up();
+await send('touchStart', [100, 300]);
+await send('touchMove', [300, 300]);
+await up();
+await landed();
+assert.deepEqual([await sheet(), await p4.locator('.stamp').innerText()], [[0, 0], 'Расход #8']);
+await drag([100, 300], [300, 300]);
+await send('touchCancel');
+await landed();
+assert.deepEqual([await sheet(), await p4.locator('.stamp').innerText()], [[0, 0], 'Расход #8']);
+// вниз, влево и двумя пальцами — не «Назад»
+for (const to of [[110, 480], [20, 305]]) { await drag([100, 300], to, 5); assert.deepEqual(await sheet(), [0, 0]); await up(); }
+await send('touchStart', [100, 300], [200, 300]);
+await send('touchMove', [250, 300], [350, 300]);
+assert.deepEqual(await sheet(), [0, 0], 'два пальца');
+await up();
+await drag([100, 300], [300, 300]);
+await send('touchStart', [300, 300], [250, 400]);
+await landed();
+await up();
+assert.deepEqual([await sheet(), await p4.locator('.stamp').innerText()], [[0, 0], 'Расход #8'], 'второй палец отменяет смахивание');
+// дотянул — история на том же месте
+await drag([100, 300], [300, 320]);
+await up();
+await landed();
+assert.equal(await p4.locator('.head').count(), 0);
+assert.ok(Math.abs(await topOf(8, p4) - spot) < 2, 'на то же место в истории');
+await p4.evaluate(() => scrollTo(0, 0));
+await p4.tap('.week button');
+assert.equal(await p4.evaluate(() => scrollY), 0, 'место в истории вспомнили один раз');
+// форма правки: прокрутка пальцем работает, смахивание — в карточку
+await item(8, p4).tap();
+await p4.tap('[data-act=edit]');
+await drag([200, 400], [210, 200]);
+assert.deepEqual(await sheet(), [0, 0]);
+await up();
+assert.ok(await p4.evaluate(() => scrollY) > 50, 'страница прокрутилась');
+await drag([100, 300], [300, 300]);
+assert.match(await p4.locator('.under .stamp').innerText(), /#8/, 'под формой — карточка');
+await up();
+await landed();
+assert.deepEqual([await p4.locator('.stamp').innerText(), asked4, await p4.evaluate(() => scrollY)], ['Расход #8', '', 0]);
+// изменили — сначала вопрос; «нет» оставляет форму, «да» — в карточку
+await p4.tap('[data-act=edit]');
+await p4.fill('input[data-k="comment"]', 'другое');
+const inField = await p4.locator('input[data-k="comment"]').evaluate(e => { const r = e.getBoundingClientRect(); return [r.x + 40, r.y + r.height / 2]; });
+await drag(inField, [inField[0] + 200, inField[1]]);
+assert.deepEqual(await sheet(), [0, 0], 'в поле, где печатают, палец листает текст');
+await up();
+await p4.keyboard.press('Enter');
+yes4 = false;
+await drag([100, 300], [300, 300]);
+await up();
+await landed();
+await p4.waitForTimeout(50);
+assert.match(asked4, /Закрыть без сохранения/);
+assert.deepEqual([await sheet(), await title(p4), await p4.inputValue('input[data-k="comment"]')], [[0, 0], 'Изменить #8', 'другое']);
+yes4 = true;
+await drag([100, 300], [300, 300]);
+await up();
+await p4.locator('.stamp').waitFor();
+// экран перерисовали посреди движения — он встаёт на место
+await p4.tap('[data-act=edit]');
+await drag([100, 300], [200, 300]);
+await p4.locator('#app input[type=date]').dispatchEvent('change');
+assert.deepEqual([await sheet(), await p4.locator('body.swipe').count()], [[0, 0], 0]);
+await up();
+// пока идёт запись — не работает
+await p4.tap('#save');
+await send('touchStart', [100, 300]);
+await send('touchMove', [300, 300]);
+assert.deepEqual(await sheet(), [0, 0], 'идёт запись');
+await up();
+await p4.locator('.stamp').waitFor();
+// «Пополнение»: из правки — в раздел; быстрое короткое движение тоже считается; анимация в телефоне выключена
+await p4.emulateMedia({ reducedMotion: 'reduce' });
+await go('Пополнение', p4);
+await p4.tap('[data-act=hist]');
+await p4.evaluate(() => scrollTo(0, document.documentElement.scrollHeight)); // запись над меню: иначе tap сам прокрутит к ней
+const spot1 = await topOf(1, p4);
+await item(1, p4).tap();
+await send('touchStart', [100, 300]);
+await send('touchMove', [130, 300]);
+await send('touchMove', [170, 300]);
+await up();
+await landed();
+assert.deepEqual([await title(p4), Math.round(await topOf(1, p4) - spot1)], ['Пополнение', 0]);
+// вписали 0 в пустое поле — это не правка, спрашивать не о чем
+reply = { ok: true, result: await p4.evaluate(() => MockApi({ action: 'load', v: 3 })) }; wait = 0;
+reply.result.recent.find(o => o.id === 1).data.fee = '';
+const p5 = await touchCtx.newPage();
+p5.on('pageerror', e => errors.push('p5 pageerror: ' + e.message));
+await p5.goto(SITE + '/app/?api=' + encodeURIComponent(STUB + '/exec'));
+await p5.locator('body:not(.stale) #save').waitFor();
+const finger5 = await fingers(p5);
+let asked5 = '';
+p5.on('dialog', d => { asked5 = d.message(); return d.accept(); });
+await go('Пополнение', p5);
+await p5.tap('[data-act=hist]');
+await item(1, p5).tap();
+await p5.fill('input[data-k="fee"]', '0');
+await p5.keyboard.press('Enter');
+await finger5.drag([100, 300], [300, 300], 5);
+await finger5.up();
+await p5.locator('body:not(.swipe)').waitFor();
+assert.deepEqual([await title(p5), asked5], ['Пополнение', '']);
+// сервер отказал посреди движения: на экране ошибка, смахнуть её к старым данным нельзя
+reply = { ok: false, error: 'Нет доступа' }; wait = 1500;
+await p5.reload();
+await p5.tap('[data-act=hist]');
+await item(8, p5).tap();
+const failed = p5.locator('text=Не загрузилось: Нет доступа');
+await finger5.drag([100, 300], [200, 300], 5);
+assert.equal(await p5.locator('.under').count(), 1);
+await failed.waitFor();
+assert.equal(await p5.locator('.under, body.swipe').count(), 0);
+await finger5.up();
+await p5.waitForTimeout(300);
+await finger5.drag([100, 100], [300, 100], 5);
+await finger5.up();
+await p5.waitForTimeout(300);
+assert.deepEqual([await p5.locator('.under, body.swipe').count(), await failed.count()], [0, 1]);
+wait = 0;
+
 // в Telegram «Назад» — его кнопка вверху, «‹» в шапке нет; тема Telegram тёмная, а телефона — светлая
-const p3 = await (await browser.newContext({ viewport: { width: 375, height: 760 }, colorScheme: 'light' })).newPage();
+const p3 = await (await browser.newContext({ viewport: { width: 375, height: 760 }, colorScheme: 'light', hasTouch: true })).newPage();
 p3.on('pageerror', e => errors.push('p3 pageerror: ' + e.message));
 await p3.route('https://telegram.org/**', r => r.fulfill({ contentType: 'text/javascript', body: `
   const nope = () => {};
-  window.Telegram = { WebApp: { initData: 'x', colorScheme: 'dark', isVersionAtLeast: () => true, ready: nope, expand: nope, setHeaderColor: nope, setBackgroundColor: nope, onEvent: nope, showConfirm: (t, ok) => ok(true),
+  window.asks = 0;
+  window.Telegram = { WebApp: { initData: 'x', colorScheme: 'dark', isVersionAtLeast: () => true, ready: nope, expand: nope, setHeaderColor: nope, setBackgroundColor: nope, onEvent: nope, showConfirm: (t, ok) => { asks++; answer = ok; },
+    down: true, disableVerticalSwipes() { this.down = false; }, enableVerticalSwipes() { this.down = true; },
     BackButton: { on: false, show() { this.on = true; }, hide() { this.on = false; }, onClick(f) { this.press = f; } } } };` }));
-const tgBack = () => p3.evaluate(() => Telegram.WebApp.BackButton.on), press = () => p3.evaluate(() => Telegram.WebApp.BackButton.press());
+const tgBack = () => p3.evaluate(() => Telegram.WebApp.BackButton.on), press = () => p3.evaluate(() => Telegram.WebApp.BackButton.press()), pullsDown = () => p3.evaluate(() => Telegram.WebApp.down);
 await p3.goto(SITE + '/app/');
 await p3.locator('#save').waitFor();
-assert.equal(await p3.locator('.seg .on').evaluate(e => getComputedStyle(e).backgroundColor), 'rgb(99, 99, 102)', 'переключатель — в теме Telegram');
+assert.equal(await p3.locator('input[type=date]').evaluate(e => getComputedStyle(e).colorScheme), 'dark', 'календарь — в теме Telegram');
 assert.equal(await tgBack(), false);
 await p3.click('[data-act=hist]');
 await openItem(8, p3);
-assert.equal(await tgBack(), true);
+assert.deepEqual([await tgBack(), await pullsDown()], [true, false], 'в карточке Telegram не тянет окно вниз');
 assert.equal(await p3.locator('.back').count(), 0);
 await p3.click('[data-act=edit]');
 await p3.fill('input[data-k="amount"]', '300');
@@ -719,12 +1125,31 @@ await p3.locator('.stamp').waitFor();
 await p3.click('[data-act=edit]');
 await press();
 assert.equal(await p3.locator('.stamp').innerText(), 'Расход #8');
+// изменили — вопрос Telegram; пока он открыт, ни вторая «Назад», ни смахивание не работают
+await p3.click('[data-act=edit]');
+await p3.fill('input[data-k="amount"]', '301');
+await p3.keyboard.press('Enter');
+await press();
+await press();
+const tgFinger = await fingers(p3);
+await tgFinger.drag([100, 300], [300, 300]);
+assert.deepEqual([await p3.locator('.under').count(), await p3.evaluate(() => asks)], [0, 1]);
+await tgFinger.up();
+await p3.evaluate(() => answer(true));
+await p3.locator('.stamp').waitFor();
 await go('Статистика', p3);
 assert.equal(await tgBack(), false, 'в статистике кнопки нет');
 await go('Расход', p3);
 assert.equal(await tgBack(), true);
+// «Назад» Telegram, пока экран уезжает, не закрывает и следующий
+await p3.click('[data-act=edit]');
+await tgFinger.drag([100, 300], [300, 300]);
+await tgFinger.up();
 await press();
-assert.equal(await tgBack(), false);
+await p3.waitForTimeout(400); // экран уезжает 200 мс
+assert.equal(await p3.locator('.stamp').innerText(), 'Расход #8');
+await press();
+assert.deepEqual([await tgBack(), await pullsDown()], [false, true]);
 assert.match(await item(8, p3).innerText(), /300 THB/);
 
 await browser.close();
