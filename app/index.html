@@ -50,7 +50,18 @@
   .seg .on { background: var(--card); background: light-dark(#fff, #636366); color: inherit; box-shadow: 0 1px 4px rgba(0, 0, 0, .16); font-weight: 600; } /* в тёмной теме фон карточки темнее самого переключателя */
   .top { margin: 0 -14px 12px; padding: 0 14px 12px; border-bottom: 1px solid var(--line); } /* верх формы расхода, линия — во всю карточку */
   .top .chips { margin-top: 12px; }
+  .top .chip:is([data-act=reg], [data-act=pays]):not([data-v=new]) { display: flex; align-items: center; gap: 6px; max-width: 210px; }
+  .top .chip span { overflow: hidden; text-overflow: ellipsis; }
+  .top .chip[data-act=pays] .ic { flex: none; width: 16px; height: 16px; margin: 0 -3px 0 0; stroke-width: 2.2; }
+  .pays { max-height: 158px; overflow-y: auto; scroll-padding: 23px 0; scrollbar-width: none; /* три ряда и край четвёртого */
+    -webkit-mask: linear-gradient(transparent, #000 var(--up, 0px), #000 calc(100% - var(--down, 0px)), transparent); }
+  .pays.up { --up: 22px; }
+  .pays.down { --down: 22px; }
   .top + label { margin-top: 0; }
+  .bank { width: 19px; height: 14px; margin-right: 4px; vertical-align: -2px; fill: none; stroke: #fff; stroke-width: 1.6; }
+  .bank rect { stroke-opacity: .7; }
+  .bank path { stroke-opacity: .45; stroke-width: 2.4; }
+  .bank text { fill: #fff; stroke: none; font-size: 11px; font-weight: 700; text-anchor: middle; }
   .tools { display: flex; gap: 2px; } /* ＋ и ✎ переносятся на новую строку вместе */
   .chip:is([data-act=add], [data-act=fix], [data-v=new]) { min-width: 40px; padding: 0; font-size: 20px; }
   .chip:is([data-act=add], [data-act=fix], [data-v=new]):not(.on) { background: none; color: var(--btn); } /* кнопки списка, а не его пункты */
@@ -141,7 +152,7 @@
 <nav hidden aria-label="Разделы"></nav>
 <div id="toast" hidden></div>
 <!-- Logic.js — тот же файл, что на сервере: курсы и комиссии считаются одинаково. ?v= менять при каждой выкладке, иначе Telegram возьмёт старое из кэша -->
-<script src="../apps-script/Logic.js?v=19"></script>
-<script src="app.js?v=19"></script>
+<script src="../apps-script/Logic.js?v=20"></script>
+<script src="app.js?v=20"></script>
 </body>
 </html>

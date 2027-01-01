@@ -250,6 +250,9 @@ assert.equal(await page.locator('.item', { hasText: 'Байк' }).count(), 1);
 await go('Расход');
 await btn('Регулярный').click();
 assert.equal(await page.locator('#save').count(), 1, 'форма — и до выбора платежа');
+// цвет и знак четырёх обычных способов; кружок — только у купюры
+assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('[data-k=source]')].map(b => [b.textContent, b.querySelector('rect').getAttribute('fill'), b.querySelectorAll('circle').length])),
+  [['$Карта USD', '#2f9e6e', 0], ['₽Карта RUB', '#3b7dd8', 0], ['฿Карта THB', '#ef8f1f', 0], ['Наличные', '#7a8594', 1]]);
 assert.equal(await page.locator('.top .chip', { hasText: 'Вывоз мусора' }).count(), 1, 'список платежей — под переключателем');
 assert.equal(await page.locator('text=Регулярные платежи').count(), 0);
 await page.locator('.chip', { hasText: 'Вывоз мусора' }).click();
@@ -259,6 +262,29 @@ assert.equal(await page.inputValue('input[data-k="comment"]'), 'Вывоз му�
 await fill('comment', 'вывоз мусора за ноябрь');
 await fill('amount', '3900');
 await btn('Наличные').click();
+// от списка осталась одна плитка; нажал на неё — снова весь, введённое на месте, и тот же платёж его не стирает
+const tiles = page.locator('.top [data-act=reg]:not([data-v=new])'), chosen = page.locator('.top [data-act=pays]');
+assert.deepEqual([await tiles.count(), await chosen.innerText()], [0, '💡 Вывоз мусора']);
+if (OUT) await shot('2a-regular-picked');
+await page.click('[data-act=fix][data-v=cats]');
+assert.equal(await chosen.count(), 1, 'карандаш у категорий список платежей не раскрывает');
+await chosen.click();
+await page.locator('.pays .on').click();
+assert.equal(await page.inputValue('input[data-k="amount"]'), '3900', 'и ввод при нём не теряется');
+await page.click('[data-act=fix][data-v=cats]');
+await chosen.click();
+assert.ok(await tiles.count() > 5);
+assert.match(await page.locator('.pays .on').innerText(), /Вывоз мусора/);
+await page.locator('.pays .on').click();
+assert.equal(await tiles.count(), 0);
+assert.deepEqual([await page.inputValue('input[data-k="amount"]'), await page.inputValue('input[data-k="comment"]')], ['3900', 'вывоз мусора за ноябрь']);
+await chosen.click();
+await tiles.filter({ hasText: 'Газ' }).click();
+assert.deepEqual([await chosen.innerText(), await page.inputValue('input[data-k="comment"]')], ['💡 Газ', 'Газ'], 'другой платёж — другая заготовка');
+await chosen.click();
+await tiles.filter({ hasText: 'Вывоз мусора' }).click();
+await fill('comment', 'вывоз мусора за ноябрь');
+await fill('amount', '3900');
 await page.click('#save');
 await toast(/Записано #\d+/);
 assert.doesNotMatch(await page.locator('.chip', { hasText: 'Вывоз мусора' }).innerText(), /✓/, 'без отметок «оплачен»');
@@ -549,6 +575,10 @@ assert.equal(await p2.locator('.dates .chip.on').getAttribute('data-v'), next);
 const odd = structuredClone(LOAD), one = odd.recent.find(o => o.type === 'Расход' && o.data);
 Object.assign(one, { date: '2026-13-45', comment: '<img src=x>https://example.test/' + 'a'.repeat(80) });
 odd.recent.push(Object.assign({}, one, { id: 900, type: 'Росход', date: '', comment: '' }), Object.assign({}, one, { id: 901, type: 'Росход', data: null }));
+// много платежей, длинное название с суммой; способы оплаты: другая валюта, свой эмодзи
+odd.regular = Array.from({ length: 14 }, (_, i) => ({ id: 50 + i, name: 'Платёж ' + i, cat: 'ЖКХ', cur: 'THB', plan: 0 }));
+odd.regular[0] = { id: 50, name: 'Абонемент в бассейн и тренажёрный зал у дома', cat: 'ЖКХ', cur: 'THB', plan: 12500 };
+odd.sources = [['Карта USD', '💳'], ['Карта EUR', '💳'], ['Карта THB', '🏦'], ['Наличные', '💵']].map(([name, emoji]) => ({ name, emoji }));
 odd.deposits.push({ id: 90, name: 'Шлем', amount: 500, cur: 'THB', status: '', date: '', returnedAt: '' });
 reply = { ok: true, result: odd }; wait = 0;
 await p2.reload();
@@ -586,6 +616,33 @@ await go('Залог', p2);
 assert.equal(await p2.locator('.item', { hasText: 'Шлем' }).locator('button', { hasText: 'Вернули' }).count(), 1, 'залог без статуса — не возвращённый');
 await p2.click('[data-act=hist]');
 assert.equal(await p2.locator('.day + .card', { hasText: 'Шлем' }).count(), 0);
+await go('Расход', p2);
+// карты и купюра нарисованы, знак — из названия, незнакомая валюта без знака, свой эмодзи как есть
+assert.deepEqual(await p2.locator('[data-k=source]').evaluateAll(a => a.map(b => [b.querySelectorAll('.bank').length, b.textContent])),
+  [[1, '$Карта USD'], [1, 'Карта EUR'], [0, '🏦 Карта THB'], [1, 'Наличные']]);
+await btn('Регулярный', p2).click();
+const box = await p2.locator('.pays').evaluate(e => [e.clientHeight, e.scrollHeight > e.clientHeight, e.className]);
+assert.deepEqual(box, [158, true, 'chips pays down'], 'лишние платежи — прокруткой');
+const sizes = await p2.locator('.pays [data-act=reg]:not([data-v=new])').evaluateAll(a => a.map(b => [b.offsetHeight, b.offsetWidth]));
+assert.deepEqual([...new Set(sizes.map(s => s[0]))], [40], 'высота одна');
+assert.ok(sizes[0][1] === 210 && sizes[1][1] < 150, 'длина по тексту, но не шире 210');
+assert.ok(await p2.locator('.pays b').evaluate(e => e.getBoundingClientRect().right < e.parentNode.getBoundingClientRect().right), 'сумма у длинного названия видна');
+// выбрал из конца списка, открыл снова — выбранный на виду; в режиме «Изменить» список не прыгает в начало
+await p2.locator('.pays .chip', { hasText: 'Платёж 9' }).click();
+await p2.locator('.top [data-act=pays]').click();
+await p2.locator('.pays.up.down').waitFor({ timeout: 2000 });
+const [over, under] = await p2.locator('.pays .on').evaluate(e => { const a = e.getBoundingClientRect(), b = e.parentNode.getBoundingClientRect(); return [a.top - b.top, b.bottom - a.bottom]; });
+assert.ok(over >= 22 && under >= 22, 'выбранный не тает у края: ' + [over, under]);
+await p2.locator('.pays .chip', { hasText: 'Платёж 13' }).click();
+await p2.locator('.top [data-act=pays]').click();
+await p2.locator('.pays.up').waitFor({ timeout: 2000 });
+const top = () => p2.locator('.pays').evaluate(e => e.scrollTop);
+await p2.click('[data-act=fix][data-v=regular]');
+const was = await top();
+await p2.locator('.pays .chip', { hasText: 'Платёж 13' }).click();
+assert.ok(was > 50 && await top() === was, 'место в списке сохранилось');
+assert.equal(await p2.locator('.pays [data-act=reg]:not([data-v=new])').count(), 14, 'в «Изменить» виден весь список');
+await btn('Разовый', p2).click();
 // сервер отказал в записи — ввод остаётся, и после похода в статистику тоже
 await go('Расход', p2);
 await p2.click('[data-act=hist]');
