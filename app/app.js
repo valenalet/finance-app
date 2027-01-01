@@ -20,6 +20,14 @@
   const PEN_D = 'M4.5 19.5l1-4.5L15.8 4.7a2 2 0 0 1 2.9 0l.6.6a2 2 0 0 1 0 2.9L9 18.5zM14 6.5l3.5 3.5';
   const BIN_D = 'M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5M10 10.5v6M14 10.5v6';
   const svg = d => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+  // «Чем платил»: 💳 и 💵 из таблицы рисуем сами, у карты — цвет и знак валюты из названия. Другой эмодзи показываем как есть
+  const BANK = { USD: ['#2f9e6e', '$'], RUB: ['#3b7dd8', '₽'], THB: ['#ef8f1f', '฿'] };
+  const payIcon = x => {
+    if (x.emoji !== '💳' && x.emoji !== '💵') return '';
+    const [color, sign] = (x.emoji === '💳' && BANK[cardCur_(x.name)]) || ['#7a8594', ''];
+    return `<svg class="bank" viewBox="0 0 28 20" aria-hidden="true"><rect x="1" y="1" width="26" height="18" rx="4" fill="${color}"/>` + (x.emoji === '💳'
+      ? `<path d="M1 6h26"/><text x="14" y="16.8">${sign}</text>` : '<circle cx="14" cy="10" r="4"/>') + '</svg>';
+  };
   const NUMS = ['amount', 'charged', 'rub', 'usd', 'fee', 'thb', 'atm', 'markup', 'op'];
   // Списки формы — вкладки таблицы (LISTS в Api.js): поле формы, подсказка в названии, слова для сообщения внизу
   const LISTS = {
@@ -29,10 +37,10 @@
   };
   // tab — 'add' (раздел kind) или 'stats'; hist — «История» под формой раскрыта, y — где в ней стояли, когда открыли запись; d — ответ load; f — поля формы (ключи как data в formData_); edit — ID исправляемой записи;
   // view — ID расхода, открытого карточкой (под формой исправления она остаётся: «Назад» и «Отмена» ведут в неё);
-  // reg — расход «Регулярный», pick — выбранный в нём платёж: ID или 'new' (заводим новый);
+  // reg — расход «Регулярный», pick — выбранный в нём платёж: ID или 'new' (заводим новый); pays — список платежей открыт, хотя платёж выбран;
   // fix — список в режиме «Изменить» (ключ LISTS или 'regular'); ed — открытый редактор пункта { key, old, name, emoji }, old пустой — новый
   // stale — на экране данные прошлого запуска, свежие ещё идут с сервера (start)
-  const S = { tab: 'add', kind: 'Расход', hist: false, y: null, d: null, f: {}, view: 0, edit: 0, ed: null, fix: '', reg: false, pick: 0, month: '', stats: null, busy: false, stale: false };
+  const S = { tab: 'add', kind: 'Расход', hist: false, y: null, d: null, f: {}, view: 0, edit: 0, ed: null, fix: '', reg: false, pick: 0, pays: false, month: '', stats: null, busy: false, stale: false };
   const $app = document.getElementById('app');
   const BOOT = $app.innerHTML; // экран загрузки из index.html — он же в статистике, пока считается месяц
 
@@ -175,7 +183,7 @@
   // Список из таблицы с «＋» и «✎»: в режиме «Изменить» нажатие открывает пункт в редакторе. bare — без кнопок
   function list(key, bare) {
     const L = LISTS[key], fix = S.fix === key, ed = !bare && S.ed && S.ed.key === key ? S.ed : null;
-    let h = `<div class="chips${fix ? ' fixing' : ''}">` + S.d[key].map(x => chip(fix ? 'item' : 'set', x.name, esc((x.emoji ? x.emoji + ' ' : '') + x.name),
+    let h = `<div class="chips${fix ? ' fixing' : ''}">` + S.d[key].map(x => chip(fix ? 'item' : 'set', x.name, ((key === 'sources' && payIcon(x)) || esc(x.emoji ? x.emoji + ' ' : '')) + esc(x.name),
       fix ? !!ed && ed.old === x.name : S.f[L.k] === x.name, fix ? key : L.k)).join('');
     if (!bare) h += tools(key, chip('add', key, '＋', !!ed && !ed.old, '', 'Добавить'));
     h += '</div>';
@@ -199,12 +207,14 @@
   const BACK = BB ? '' : '<button class="back" data-act="back" aria-label="Назад">‹</button>';
   const head = (title, tools = '') => `<div class="row head">${BACK}<h2 class="grow">${title}</h2>${tools}</div>`;
 
-  // Верх формы расхода: «Разовый» или «Регулярный», у второго — список платежей
+  // Верх формы расхода: «Разовый» или «Регулярный», у второго — список платежей; выбрали — от него остаётся одна плитка, нажатие на неё открывает список
   function topHtml() {
+    const picked = !S.pays && S.fix !== 'regular' && S.d.regular.find(p => p.id === S.pick);
+    const tile = (p, act, more = '') => chip(act, p.id, `<span>${esc(emoji(p.cat) + p.name)}</span>` + (p.plan ? '<b>' + esc(money(p.plan, p.cur)) + '</b>' : '') + more, S.pick === p.id);
     return '<div class="top"><div class="seg">' + chip('mode', '', 'Разовый', !S.reg) + chip('mode', '1', 'Регулярный', S.reg) + '</div>' +
-      (S.reg ? `<div class="chips${S.fix === 'regular' ? ' fixing' : ''}">` + S.d.regular.map(p => chip('reg', p.id,
-        esc(emoji(p.cat) + p.name) + (p.plan ? ' <b>' + esc(money(p.plan, p.cur)) + '</b>' : ''), S.pick === p.id)).join('') +
-        tools('regular', chip('reg', 'new', '＋', S.pick === 'new', '', 'Добавить')) + '</div>' : '') + '</div>';
+      (!S.reg ? '' : picked ? '<div class="chips">' + tile(picked, 'pays', svg('M6 9.5l6 6 6-6')) + '</div>'
+        : `<div class="chips pays${S.fix === 'regular' ? ' fixing' : ''}">` + S.d.regular.map(p => tile(p, 'reg')).join('') +
+          tools('regular', chip('reg', 'new', '＋', S.pick === 'new', '', 'Добавить')) + '</div>') + '</div>';
   }
 
   function formHtml() {
@@ -396,10 +406,13 @@
     mode: v => { S.reg = !!v; blank(true); render(); },
     // сменили валюту или карту — прежнее «Списано с карты» было в другой валюте
     set: (v, k) => { if ((k === 'cur' || k === 'source') && S.f[k] !== v) S.f.charged = ''; S.f[k] = v; render(); },
+    pays: () => { S.pays = true; render(); $app.querySelector('.pays .on')?.scrollIntoView({ block: 'nearest' }); },
     // платёж подставляет категорию, валюту, плановую сумму и название в комментарий; дата и «Чем платил» остаются.
     // В режиме «Изменить» — поля самого платежа
     reg: id => {
       const p = id === 'new' ? null : S.d.regular.find(x => x.id === Number(id));
+      S.pays = false;
+      if (p && p.id === S.pick && S.fix !== 'regular') return render(); // тот же платёж: введённое не трогаем
       if (!p && S.fix) blank(true); // ＋ из режима «Изменить» — выйти из него к чистой форме
       S.pick = p ? p.id : 'new';
       S.ed = null;
@@ -496,6 +509,10 @@
     done: () => document.activeElement.blur(),
   };
 
+  // Список платежей прокручен не до конца — у этого края он тает
+  const fade = el => { el.classList.toggle('up', el.scrollTop > 0); el.classList.toggle('down', el.scrollTop + el.clientHeight < el.scrollHeight - 1); };
+  document.addEventListener('scroll', e => e.target.classList?.contains('pays') && fade(e.target), true);
+
   function render() {
     if (S.view && !S.edit && !one()) S.view = 0; // открытую запись удалили здесь или в таблице
     document.querySelectorAll('nav button').forEach(b => {
@@ -505,7 +522,9 @@
       b.setAttribute('aria-current', on);
       b.disabled = S.busy && v !== 'stats' && v !== S.kind; // идёт запись: другой раздел стёр бы форму, а при ошибке ввод должен остаться
     });
+    const pays = () => $app.querySelector('.pays'), y = pays()?.scrollTop;
     $app.innerHTML = S.tab === 'stats' ? statsHtml() : formHtml();
+    if (pays()) { pays().scrollTop = y || 0; fade(pays()); }
     if (S.busy) $app.querySelectorAll('button').forEach(b => (b.disabled = true));
     else if (S.stale) $app.querySelectorAll(STALE).forEach(b => (b.disabled = true));
     if (BB) BB[S.view && S.tab === 'add' ? 'show' : 'hide']();
