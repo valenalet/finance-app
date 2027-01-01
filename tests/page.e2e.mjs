@@ -42,11 +42,13 @@ const SITE = 'http://localhost:' + site.address().port, STUB = 'http://127.0.0.1
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true });
 const ctx = await browser.newContext({ viewport: { width: 375, height: 760 }, deviceScaleFactor: 2 });
+await ctx.clock.setFixedTime('2026-12-15T12:00:00'); // середина месяца: 1-го числа вчерашние примеры ушли бы в прошлый и суммы месяца не сошлись
 const page = await ctx.newPage();
 const errors = [];
 page.on('pageerror', e => errors.push('pageerror: ' + e.message));
 page.on('response', r => { if (r.status() >= 400) errors.push(r.status() + ' ' + r.url()); });
-page.on('dialog', d => d.accept());
+let asked = '', yes = true; // вопрос приложения и ответ на него
+page.on('dialog', d => { asked = d.message(); return yes ? d.accept() : d.dismiss(); });
 
 const shot = name => page.screenshot({ path: path.join(OUT || os.tmpdir(), 'finance-' + name + '.png'), fullPage: true });
 const toast = async re => {
@@ -59,6 +61,20 @@ const fill = (k, v) => page.fill(`input[data-k="${k}"]`, String(v));
 const calc = () => page.locator('#calc').innerText();
 const go = (name, p = page) => p.locator('nav button', { hasText: name }).click();
 const more = page.locator('[data-act=hist]'); // «История» под формой
+const item = (id, p = page) => p.locator(`.item[data-v="${id}"]`); // запись в истории, которую можно нажать
+// Нажать на запись посередине экрана → где стояла страница: туда она должна вернуться
+const openItem = async (id, p = page) => {
+  await item(id, p).evaluate(e => e.scrollIntoView({ block: 'center' }));
+  const y = await p.evaluate(() => scrollY);
+  await item(id, p).click();
+  return y;
+};
+// после удаления страница короче: ниже её конца не прокрутить
+const samePlace = async (y, msg) => {
+  const [now, max] = await page.evaluate(() => [scrollY, document.documentElement.scrollHeight - innerHeight]);
+  assert.ok(now > 0 && Math.abs(now - Math.min(y, max)) < 2, `${msg}: было ${y}, стало ${now}, конец ${max}`);
+};
+const title = (p = page) => p.locator('h2').innerText();
 
 await page.goto(SITE + '/app/');
 await page.locator('nav').waitFor();
@@ -66,9 +82,14 @@ await page.locator('nav').waitFor();
 assert.deepEqual(await page.locator('nav button').allInnerTexts(), ['Расход', 'Пополнение', 'Снятие', 'Залог', 'Статистика']);
 assert.equal(await page.locator('nav button.on').innerText(), 'Расход');
 assert.equal(await page.locator('nav svg').count(), 5);
-assert.match(await page.locator('h2').innerText(), /Расход/);
+assert.equal(await page.locator('h2').count(), 0, 'у «Расхода» заголовка нет');
+assert.equal(await page.locator('main > .card:first-child > .top:first-child > .seg .chip.on').innerText(), 'Разовый', 'переключатель — первой строкой формы');
+assert.deepEqual(await page.locator('[data-act=fix]').evaluateAll(a => a.map(b => [b.getAttribute('aria-label'), b.innerText, b.querySelectorAll('svg').length])),
+  Array(3).fill(['Изменить', '', 1]), 'карандаш у списков — значок');
+await go('Пополнение');
 const h2 = await page.locator('h2').boundingBox();
 assert.ok(Math.abs(h2.x + h2.width / 2 - 375 / 2) < 1, 'название раздела — по центру экрана');
+await go('Расход');
 await page.setViewportSize({ width: 320, height: 760 });
 for (const name of ['Пополнение', 'Снятие', 'Залог', 'Статистика', 'Расход']) { // у открытого раздела подпись жирная
   await go(name);
@@ -229,6 +250,8 @@ assert.equal(await page.locator('.item', { hasText: 'Байк' }).count(), 1);
 await go('Расход');
 await btn('Регулярный').click();
 assert.equal(await page.locator('#save').count(), 1, 'форма — и до выбора платежа');
+assert.equal(await page.locator('.top .chip', { hasText: 'Вывоз мусора' }).count(), 1, 'список платежей — под переключателем');
+assert.equal(await page.locator('text=Регулярные платежи').count(), 0);
 await page.locator('.chip', { hasText: 'Вывоз мусора' }).click();
 assert.equal(await page.locator('.chip.on', { hasText: 'RUB' }).count(), 1);
 assert.equal(await page.locator('.chip.on', { hasText: 'ЖКХ' }).count(), 1);
@@ -251,7 +274,8 @@ assert.match(await page.locator('.chip', { hasText: 'Интернет' }).innerT
 if (OUT) await shot('2b-regular');
 // «Изменить»: поля самого платежа, «Сохранить» и «Удалить»
 await page.click('[data-act=fix][data-v=regular]');
-await page.locator('text=Нажми на платёж').waitFor();
+await page.locator('.top + .hint', { hasText: 'Нажми на платёж' }).waitFor();
+if (OUT) await shot('2d-regular-hint');
 await page.locator('.chip', { hasText: 'Интернет' }).click();
 assert.equal(await page.inputValue('input[data-k="name"]'), 'Интернет');
 await fill('amount', '750');
@@ -280,21 +304,109 @@ assert.equal(await more.innerText(), 'Скрыть историю');
 assert.match(await page.locator('.day').first().innerText(), /^Сегодня, \d\d\.\d\d\.\d{4}$/);
 assert.equal(await page.locator('.item', { hasText: '→' }).count(), 0, 'в расходах нет пополнений и снятий');
 if (OUT) await shot('4-history');
-await page.locator('.item.tap', { hasText: '#11' }).click();
-assert.match(await page.locator('h2').innerText(), /Исправить #11/);
+// строка: эмодзи, комментарий, под ним «категория · чем платил»; без комментария — категория. Номера и кнопок нет
+const line = async id => (await item(id).innerText()).split(/\s*\n\s*/);
+assert.deepEqual(await line(11), ['🍽️', 'Тест', 'Рестораны · Наличные', '350 THB']);
+assert.deepEqual(await line(8), ['🛒', 'Продукты', 'Карта USD', '266 THB', '7,99 USD']);
+assert.deepEqual(await line(10), ['📺', 'Ошибся суммой', 'Подписки · Карта USD · отменён', '12 USD']);
+assert.match(await item(10).locator('.t').evaluate(e => getComputedStyle(e).textDecorationLine), /line-through/);
+assert.equal(await page.locator('.item button').count(), 0);
+assert.doesNotMatch((await page.locator('.item').allInnerTexts()).join(), /#\d/);
+// карточка: без пустых строк; начатая новая запись её переживает
+await fill('amount', '77');
+await page.keyboard.press('Enter');
+let y = await openItem(8);
+assert.match(await title(), /^🛒 Продукты$/);
+assert.equal(await page.locator('.stamp').innerText(), 'Расход #8');
+assert.deepEqual((await page.locator('.two').innerText()).split(/\s*\n\s*/), ['Дата', 'Сегодня, ' + short(today), 'Сумма', '266 THB', 'Чем платил', 'Карта USD', 'Списано с карты', '7,99 USD', 'курс 33,29 THB/USD']);
+assert.deepEqual(await page.locator('.tool').evaluateAll(a => a.map(b => b.getAttribute('aria-label'))), ['Изменить', 'Отменить запись']);
+assert.equal(await more.count(), 0, 'в карточке истории нет');
+if (OUT) await shot('4b-card');
+await go('Статистика');
+assert.equal(await page.locator('.head').count(), 0);
+await go('Расход');
+assert.match(await title(), /Продукты/, 'из статистики — обратно в карточку');
+await page.click('[aria-label="Назад"]');
+await samePlace(y, '«Назад» из карточки');
+assert.equal(await page.inputValue('input[data-k="amount"]'), '77', 'начатая запись на месте');
+y = await openItem(8);
+await go('Расход');
+assert.equal(await page.locator('.head').count(), 0, 'повторное нажатие на раздел закрывает карточку');
+await samePlace(y, 'повторное нажатие');
+await openItem(8);
+await go('Пополнение');
+assert.equal(await page.locator('.head').count(), 0);
+await go('Расход');
+assert.equal(await page.locator('.head').count(), 0, 'другой раздел закрывает карточку');
+// карандаш — форма; «Отмена» и «Назад» — в карточку
+await more.click();
+y = await openItem(11);
+await page.click('[data-act=edit]');
+assert.equal(await title(), 'Изменить #11');
+assert.equal(await page.locator('.seg').count(), 0);
 assert.equal(await more.count(), 0, 'у исправляемой записи истории нет');
 assert.equal(await page.locator('input[data-k="amount"]').inputValue(), '350');
-// закрыл — на том же месте в истории
-await btn('Закрыть').click();
-assert.ok(await page.locator('.item.tap', { hasText: '#11' }).evaluate(e => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }), 'история там же');
-await page.locator('.item.tap', { hasText: '#11' }).click();
+if (OUT) await shot('4c-edit');
+await fill('amount', '1');
+await page.keyboard.press('Enter');
+await btn('Отмена').click();
+assert.match(await title(), /Рестораны/);
+assert.match(await page.locator('.two').innerText(), /350 THB[^]*Комментарий\s+Тест/, '«Отмена» ничего не меняет');
+await page.click('[data-act=edit]');
+await page.click('[aria-label="Назад"]');
+assert.equal(await page.locator('.stamp').innerText(), 'Расход #11', '«Назад» из формы — в карточку');
+await page.click('[aria-label="Назад"]');
+await samePlace(y, 'после правки');
+await openItem(11);
+await page.click('[data-act=edit]');
 await go('Расход');
-assert.equal(await page.locator('h2', { hasText: 'Исправить' }).count(), 0, 'повторное нажатие на раздел закрывает исправление');
+assert.equal(await page.locator('.head').count(), 0, 'повторное нажатие на раздел закрывает и исправление');
+await samePlace(y, 'повторное нажатие из формы');
+// корзина: отменяет, карточка остаётся; у отменённого — удаляет из таблицы и возвращает в историю
+await fill('amount', '77');
+await page.keyboard.press('Enter');
+y = await openItem(9);
+// корзина сначала спрашивает; «нет» ничего не меняет
+const refuse = async (label, text) => {
+  yes = false;
+  await page.click(`[aria-label="${label}"]`);
+  await page.waitForTimeout(500); // дольше ответа сервера
+  yes = true;
+  assert.match(asked, text);
+  assert.equal(await page.locator(`[aria-label="${label}"]:enabled`).count(), 1, label + ': ответили «нет»');
+};
+await refuse('Отменить запись', /Отменить запись #9\?/);
+await page.click('[aria-label="Отменить запись"]');
+await toast(/#9 отменена/);
+assert.match(await page.locator('h2 s').innerText(), /Рестораны/);
+assert.equal(await page.locator('.stamp').innerText(), 'Расход #9, отменён');
+assert.equal(await page.locator('[data-act=edit]').count(), 0, 'у отменённого карандаша нет');
+if (OUT) await shot('4d-card-off');
+await page.click('[aria-label="Назад"]');
+await samePlace(y, 'после отмены');
+assert.match(await item(9).innerText(), /отменён/);
+assert.equal(await page.inputValue('input[data-k="amount"]'), '77', 'отмена не стёрла начатую запись');
+await fill('amount', '');
+y = await openItem(9);
+await refuse('Удалить запись', /Удалить запись #9 из таблицы/);
+await page.click('[aria-label="Удалить запись"]');
+await toast(/#9 удалена/);
+assert.equal(await item(9).count(), 0);
+await samePlace(y, 'после удаления');
+// удаление закончилось, пока смотрели статистику, — возвращаемся всё равно на место в истории
+y = await openItem(10);
+await page.click('[aria-label="Удалить запись"]');
+await go('Статистика');
+await toast(/#10 удалена/);
+await go('Расход');
+assert.equal(await item(10).count(), 0);
+await samePlace(y, 'удалили и ушли в статистику');
 // статистика уже посчитана; уходим в неё, пока идёт запись, — цифры обновятся
 await go('Статистика');
 await page.locator('text=Итого').waitFor();
 await go('Расход');
-await page.locator('.item.tap', { hasText: '#11' }).click();
+await openItem(11);
+await page.click('[data-act=edit]');
 await fill('amount', '400');
 await page.keyboard.press('Enter');
 await page.locator('nav').waitFor(); // меню возвращается с задержкой, а успеть надо до ответа сервера
@@ -306,18 +418,33 @@ await toast(/Исправлено #11/);
 await page.locator('text=Итого').waitFor();
 assert.equal(await page.locator('nav button:disabled').count(), 0);
 await go('Расход');
-await page.locator('.item.tap', { hasText: '#11' }).click();
+assert.match(await page.locator('.two').innerText(), /400 THB/, 'после «Сохранить» — карточка с новыми данными');
+await page.click('[aria-label="Назад"]');
+y = await openItem(11);
+await page.click('[data-act=edit]');
+await fill('amount', '410');
+await page.keyboard.press('Enter');
 await page.click('#save');
 await toast(/Исправлено #11/);
-assert.match(await page.locator('.item', { hasText: '#11' }).innerText(), /400 THB/);
-assert.ok(await page.evaluate(() => scrollY) > 300, 'после сохранения — на том же месте в истории');
+assert.match(await page.locator('.two').innerText(), /410 THB/);
+await page.click('[aria-label="Назад"]');
+assert.match(await item(11).innerText(), /410 THB/);
+await samePlace(y, 'после сохранения');
 await go('Пополнение');
 await more.click();
 assert.match(await page.locator('.item', { hasText: '#12' }).innerText(), /50 000 RUB → 580 USD/);
 // новые дни сверху; дата исправляемой записи в новую не переходит
 const yesterday = before(today, 1), week = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
 assert.deepEqual(await page.locator('.day').allInnerTexts(), ['Сегодня, ' + short(today), week[new Date(yesterday).getUTCDay()] + ', ' + short(yesterday)]);
-await page.locator('.item.tap[data-v="1"]').click();
+y = await openItem(1);
+assert.equal(await title(), 'Исправить #1', 'пополнение открывается сразу в форме');
+assert.equal(await page.locator('.back').count(), 0);
+await btn('Закрыть').click();
+await samePlace(y, '«Закрыть»');
+await openItem(1);
+await go('Пополнение');
+assert.equal(await page.locator('h2', { hasText: 'Исправить' }).count(), 0, 'повторное нажатие на раздел закрывает исправление');
+await openItem(1);
 assert.equal(await page.locator('.dates .chip.on').getAttribute('data-v'), yesterday);
 await go('Расход');
 assert.equal(await page.locator('.dates .chip.on').getAttribute('data-v'), today);
@@ -344,7 +471,7 @@ if (OUT) await shot('4a-deposit-history');
 await go('Статистика');
 await page.locator('text=Итого').waitFor();
 const st = await page.locator('main').innerText();
-assert.match(st, /Рестораны\s+750 THB/);
+assert.match(st, /Рестораны\s+410 THB/);
 assert.match(st, /Пополнения \(2\)/);
 assert.match(st, /Снятия \(1\)/, 'отменённое снятие не считается');
 assert.match(st, /Вернулись залоги/);
@@ -360,7 +487,13 @@ assert.equal(await page.locator('[aria-label="Следующий месяц"]').
 await page.emulateMedia({ colorScheme: 'dark' });
 await go('Расход');
 if (!(await page.locator('.day').count())) await more.click();
-if (OUT) await shot('6-dark');
+if (OUT) {
+  await shot('6-dark');
+  await openItem(8);
+  await shot('6a-dark-card');
+  await page.setViewportSize({ width: 320, height: 760 });
+  await shot('6b-dark-card-narrow');
+}
 
 // настоящая ветка fetch: без предварительного запроса, через 302, ошибка сервера показана
 const p2 = await ctx.newPage();
@@ -373,6 +506,7 @@ assert.match(seen.find(s => s.startsWith('body ')), /"action":"load","v":3,"init
 
 // данные прошлого запуска: форма сразу, дата и «Сохранить» неактивны, пока сервер не ответил; печатать можно, ввод не сбивается
 const LOAD = await page.evaluate(() => MockApi({ action: 'load', v: 3 }));
+LOAD.recent.push(Object.assign({}, LOAD.recent.find(o => o.type === 'Расход' && o.data), { id: 899, data: null })); // отменённый расход
 const stale = () => p2.locator('body.stale').count();
 reply = { ok: true, result: LOAD };
 await p2.reload();
@@ -399,13 +533,22 @@ reply = { ok: true, result: Object.assign({}, LOAD, { today: next }) };
 await p2.reload();
 await p2.locator('body.stale').waitFor();
 await p2.click('[data-act=hist]');
-assert.equal(await p2.locator('[data-act=del]').first().isDisabled(), true, 'удалить по данным прошлого запуска нельзя');
+await openItem(LOAD.recent.find(o => o.type === 'Расход' && !o.data).id, p2);
+assert.equal(await p2.locator('[data-act=del]').isDisabled(), true, 'удалить по данным прошлого запуска нельзя');
+await p2.click('[aria-label="Назад"]');
+await openItem(LOAD.recent.find(o => o.type === 'Расход' && o.data).id, p2);
+assert.deepEqual(await p2.locator('.tool').evaluateAll(a => a.map(b => b.disabled)), [false, true], 'отменить по данным прошлого запуска нельзя');
+await p2.click('[data-act=edit]');
+assert.equal(await p2.locator('#save').isDisabled(), true, 'и сохранить правку');
+await btn('Отмена', p2).click();
 await p2.locator('body:not(.stale)').waitFor();
+assert.deepEqual(await p2.locator('.tool').evaluateAll(a => a.map(b => b.disabled)), [false, false], 'корзина ожила, карточка открыта');
+await p2.click('[aria-label="Назад"]');
 assert.equal(await p2.locator('.dates .chip.on').getAttribute('data-v'), next);
 // таблицу правят руками: HTML и длинная ссылка, несуществующая дата, опечатка в типе, залог без статуса
 const odd = structuredClone(LOAD), one = odd.recent.find(o => o.type === 'Расход' && o.data);
 Object.assign(one, { date: '2026-13-45', comment: '<img src=x>https://example.test/' + 'a'.repeat(80) });
-odd.recent.push(Object.assign({}, one, { id: 900, type: 'Росход', date: '', comment: '' }));
+odd.recent.push(Object.assign({}, one, { id: 900, type: 'Росход', date: '', comment: '' }), Object.assign({}, one, { id: 901, type: 'Росход', data: null }));
 odd.deposits.push({ id: 90, name: 'Шлем', amount: 500, cur: 'THB', status: '', date: '', returnedAt: '' });
 reply = { ok: true, result: odd }; wait = 0;
 await p2.reload();
@@ -416,6 +559,29 @@ assert.equal(await p2.evaluate(() => document.documentElement.scrollWidth > inne
 const days = await p2.locator('.day').allInnerTexts();
 assert.ok(days.includes('2026-13-45') && days.includes('Без даты') && !/undefined/.test(days), days.join());
 assert.match(await p2.locator('.item:not(.tap)', { hasText: '#900' }).innerText(), /Росход/, 'запись с опечаткой в типе видна, но не открывается');
+assert.equal(await item(one.id, p2).locator('.t').evaluate(e => e.clientHeight), 40, 'длинный комментарий — две строки');
+await openItem(one.id, p2);
+assert.equal(await p2.locator('main img').count(), 0, 'в карточке HTML из таблицы — тоже текст');
+assert.match(await p2.locator('.wide').innerText(), /<img src=x>https:\/\/example\.test\/a{80}$/, 'в карточке комментарий целиком');
+await p2.setViewportSize({ width: 320, height: 760 });
+assert.equal(await p2.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, 'и карточку ссылка не раздвигает');
+if (OUT) await p2.screenshot({ path: path.join(OUT, 'finance-8-long.png') });
+await p2.setViewportSize({ width: 375, height: 760 });
+await p2.click('[aria-label="Назад"]');
+// отменённую с опечаткой можно удалить; сервер отказал — карточка на месте
+await openItem(901, p2);
+assert.equal(await p2.locator('.stamp').innerText(), 'Росход #901, отменён');
+assert.equal(await p2.locator('.tool').count(), 1);
+p2.on('dialog', d => d.accept());
+reply = { ok: false, error: 'Таблица занята' };
+await p2.click('[aria-label="Удалить запись"]');
+await p2.locator('#toast', { hasText: 'Таблица занята' }).waitFor();
+assert.equal(await p2.locator('.stamp').innerText(), 'Росход #901, отменён');
+reply = { ok: true, result: Object.assign({}, odd, { recent: odd.recent.filter(o => o.id !== 901) }) };
+await p2.click('[aria-label="Удалить запись"]');
+await p2.locator('#toast', { hasText: '#901 удалена' }).waitFor();
+assert.ok(seen.some(s => /^body .*"action":"deleteOp".*"id":901/.test(s)));
+assert.equal(await item(901, p2).count(), 0);
 await go('Залог', p2);
 assert.equal(await p2.locator('.item', { hasText: 'Шлем' }).locator('button', { hasText: 'Вернули' }).count(), 1, 'залог без статуса — не возвращённый');
 await p2.click('[data-act=hist]');
@@ -423,24 +589,39 @@ assert.equal(await p2.locator('.day + .card', { hasText: 'Шлем' }).count(), 
 // сервер отказал в записи — ввод остаётся, и после похода в статистику тоже
 await go('Расход', p2);
 await p2.click('[data-act=hist]');
-await p2.locator(`.item.tap[data-v="${one.id}"]`).click();
+await openItem(one.id, p2);
+await p2.click('[data-act=edit]');
 await p2.fill('input[data-k="amount"]', '777');
 reply = { ok: false, error: 'Таблица занята' };
 await p2.click('#save');
 await p2.locator('#toast', { hasText: 'Таблица занята' }).waitFor();
 await go('Статистика', p2);
 await go('Расход', p2);
-assert.match(await p2.locator('h2').innerText(), new RegExp('Исправить #' + one.id));
+assert.equal(await title(p2), 'Изменить #' + one.id);
 assert.equal(await p2.inputValue('input[data-k="amount"]'), '777');
-// запись отменили в другом месте, а на экране ещё старая строка: нажатие её обновляет, а не ломает форму
-reply = { ok: true, result: Object.assign({}, odd, { recent: odd.recent.map(o => (o.id === one.id ? Object.assign({}, o, { data: null }) : o)) }) }; wait = 1500;
+// запись отменили или удалили в другом месте, а на экране ещё старая строка: нажатие показывает, что с ней теперь
+const other = odd.recent.find(o => o.type === 'Расход' && o.data && o !== one);
+reply = { ok: true, result: Object.assign({}, odd, { recent: odd.recent.filter(o => o !== other).map(o => (o.id === one.id ? Object.assign({}, o, { data: null }) : o)) }) }; wait = 1500;
 await p2.reload();
 await p2.locator('body.stale').waitFor();
 await p2.click('[data-act=hist]');
 await p2.focus('input[data-k="comment"]');
 await p2.locator('body:not(.stale)').waitFor();
-await p2.locator(`.item[data-v="${one.id}"]`).click();
-assert.match(await p2.locator('.item', { hasText: '#' + one.id + ' ·' }).innerText(), /отменена/);
+assert.equal(await item(other.id, p2).count(), 1);
+await item(other.id, p2).click();
+assert.equal(await item(other.id, p2).count(), 0);
+await item(one.id, p2).click();
+assert.match(await p2.locator('.stamp').innerText(), /, отменён$/);
+// открытую карточку удалили в таблице: пришли свежие данные — снова история
+reply = { ok: true, result: Object.assign({}, odd, { recent: odd.recent.filter(o => o !== one) }) };
+await p2.reload();
+await p2.locator('body.stale').waitFor();
+await p2.click('[data-act=hist]');
+await openItem(one.id, p2);
+assert.equal(await p2.locator('.head').count(), 1);
+await p2.locator('body:not(.stale)').waitFor();
+assert.equal(await p2.locator('.head').count(), 0);
+assert.ok(await p2.locator('.day').count(), 'история раскрыта, как была');
 wait = 0;
 // записей нет — нет и кнопки «История»
 await p2.goto(SITE + '/app/?empty');
@@ -454,6 +635,40 @@ await p2.reload();
 await p2.locator('text=Не загрузилось: Нет доступа').waitFor();
 assert.equal(await p2.locator('nav').isHidden(), true);
 assert.equal(await p2.evaluate(() => localStorage.length), 0, 'кэш стёрт');
+
+// в Telegram «Назад» — его кнопка вверху, «‹» в шапке нет; тема Telegram тёмная, а телефона — светлая
+const p3 = await (await browser.newContext({ viewport: { width: 375, height: 760 }, colorScheme: 'light' })).newPage();
+p3.on('pageerror', e => errors.push('p3 pageerror: ' + e.message));
+await p3.route('https://telegram.org/**', r => r.fulfill({ contentType: 'text/javascript', body: `
+  const nope = () => {};
+  window.Telegram = { WebApp: { initData: 'x', colorScheme: 'dark', isVersionAtLeast: () => true, ready: nope, expand: nope, setHeaderColor: nope, setBackgroundColor: nope, onEvent: nope, showConfirm: (t, ok) => ok(true),
+    BackButton: { on: false, show() { this.on = true; }, hide() { this.on = false; }, onClick(f) { this.press = f; } } } };` }));
+const tgBack = () => p3.evaluate(() => Telegram.WebApp.BackButton.on), press = () => p3.evaluate(() => Telegram.WebApp.BackButton.press());
+await p3.goto(SITE + '/app/');
+await p3.locator('#save').waitFor();
+assert.equal(await p3.locator('.seg .on').evaluate(e => getComputedStyle(e).backgroundColor), 'rgb(99, 99, 102)', 'переключатель — в теме Telegram');
+assert.equal(await tgBack(), false);
+await p3.click('[data-act=hist]');
+await openItem(8, p3);
+assert.equal(await tgBack(), true);
+assert.equal(await p3.locator('.back').count(), 0);
+await p3.click('[data-act=edit]');
+await p3.fill('input[data-k="amount"]', '300');
+await p3.keyboard.press('Enter');
+await p3.click('#save');
+await press();
+assert.equal(await title(p3), 'Изменить #8', 'пока идёт запись, «Назад» не закрывает форму');
+await p3.locator('.stamp').waitFor();
+await p3.click('[data-act=edit]');
+await press();
+assert.equal(await p3.locator('.stamp').innerText(), 'Расход #8');
+await go('Статистика', p3);
+assert.equal(await tgBack(), false, 'в статистике кнопки нет');
+await go('Расход', p3);
+assert.equal(await tgBack(), true);
+await press();
+assert.equal(await tgBack(), false);
+assert.match(await item(8, p3).innerText(), /300 THB/);
 
 await browser.close();
 site.close(); stub.close();
