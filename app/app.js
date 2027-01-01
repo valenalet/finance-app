@@ -20,13 +20,26 @@
   const PEN_D = 'M4.5 19.5l1-4.5L15.8 4.7a2 2 0 0 1 2.9 0l.6.6a2 2 0 0 1 0 2.9L9 18.5zM14 6.5l3.5 3.5';
   const BIN_D = 'M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5M10 10.5v6M14 10.5v6';
   const svg = d => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
-  // «Чем платил»: 💳 и 💵 из таблицы рисуем сами, у карты — цвет и знак валюты из названия. Другой эмодзи показываем как есть
-  const BANK = { USD: ['#2f9e6e', '$'], RUB: ['#3b7dd8', '₽'], THB: ['#ef8f1f', '฿'] };
+  const CAL = svg('M4.5 6.5h15v13h-15zM4.5 10.5h15M8.5 4v4M15.5 4v4');
+  const DOWN = svg('M6 9.5l6 6 6-6'), UP = svg('M6 14.5l6-6 6 6');
+  // Цвет и знак валюты — у карт и у монет. Знак знает браузер; не код валюты (пусто, опечатка в таблице) — без знака
+  const curLook = code => {
+    let sign = '';
+    try { sign = new Intl.NumberFormat('en', { style: 'currency', currency: code, currencyDisplay: 'narrowSymbol' }).formatToParts(0).find(p => p.type === 'currency').value; } catch (e) { /* не код */ }
+    return [{ USD: '#2f9e6e', RUB: '#3b7dd8', THB: '#ef8f1f' }[code] || '#7a8594', sign];
+  };
+  // «Чем платил»: 💳 и 💵 из таблицы рисуем сами, валюта карты — из названия. Другой эмодзи показываем как есть
   const payIcon = x => {
     if (x.emoji !== '💳' && x.emoji !== '💵') return '';
-    const [color, sign] = (x.emoji === '💳' && BANK[cardCur_(x.name)]) || ['#7a8594', ''];
+    const [color, sign] = curLook(x.emoji === '💳' ? cardCur_(x.name) : '');
     return `<svg class="bank" viewBox="0 0 28 20" aria-hidden="true"><rect x="1" y="1" width="26" height="18" rx="4" fill="${color}"/>` + (x.emoji === '💳'
       ? `<path d="M1 6h26"/><text x="14" y="16.8">${sign}</text>` : '<circle cx="14" cy="10" r="4"/>') + '</svg>';
+  };
+  // Валюта: монета вместо флага и пустого эмодзи, знак из нескольких букв («CHF») мельче. Другой эмодзи показываем как есть
+  const coin = x => {
+    if (x.emoji && !/\p{RI}/u.test(x.emoji)) return '';
+    const [color, sign] = curLook(x.name), size = Math.min(12, 20 / sign.length);
+    return `<svg class="coin" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="${color}"/><text x="10" y="${10 + size * .36}" font-size="${size}">${sign}</text></svg>`;
   };
   const NUMS = ['amount', 'charged', 'rub', 'usd', 'fee', 'thb', 'atm', 'markup', 'op'];
   // Списки формы — вкладки таблицы (LISTS в Api.js): поле формы, подсказка в названии, слова для сообщения внизу
@@ -35,12 +48,13 @@
     curs: { k: 'cur', ph: 'Например, EUR', what: ['Валюта', 'а'] },
     sources: { k: 'source', ph: 'Например, Карта EUR', what: ['Способ оплаты', ''] },
   };
-  // tab — 'add' (раздел kind) или 'stats'; hist — «История» под формой раскрыта, y — где в ней стояли, когда открыли запись; d — ответ load; f — поля формы (ключи как data в formData_); edit — ID исправляемой записи;
+  // tab — 'add' (раздел kind) или 'stats'; hist — «История» под формой раскрыта, y — где на экране была кнопка «История», когда открыли запись; d — ответ load; f — поля формы (ключи как data в formData_); edit — ID исправляемой записи;
   // view — ID расхода, открытого карточкой (под формой исправления она остаётся: «Назад» и «Отмена» ведут в неё);
-  // reg — расход «Регулярный», pick — выбранный в нём платёж: ID или 'new' (заводим новый); pays — список платежей открыт, хотя платёж выбран;
+  // reg — расход «Регулярный», pick — выбранный в нём платёж: ID или 'new' (заводим новый), own и put — форма до и после него (pay), draft — форма расхода, пока правят сам платёж;
+  // open — какие списки открыты, хотя пункт в них выбран: ключ LISTS или 'regular' (fold);
   // fix — список в режиме «Изменить» (ключ LISTS или 'regular'); ed — открытый редактор пункта { key, old, name, emoji }, old пустой — новый
   // stale — на экране данные прошлого запуска, свежие ещё идут с сервера (start)
-  const S = { tab: 'add', kind: 'Расход', hist: false, y: null, d: null, f: {}, view: 0, edit: 0, ed: null, fix: '', reg: false, pick: 0, pays: false, month: '', stats: null, busy: false, stale: false };
+  const S = { tab: 'add', kind: 'Расход', hist: false, y: null, d: null, f: {}, view: 0, edit: 0, ed: null, fix: '', reg: false, pick: 0, own: null, put: null, draft: null, open: {}, month: '', stats: null, busy: false, stale: false };
   const $app = document.getElementById('app');
   const BOOT = $app.innerHTML; // экран загрузки из index.html — он же в статистике, пока считается месяц
 
@@ -101,7 +115,11 @@
     toastTimer = setTimeout(() => (t.hidden = true), err ? 6000 : 2500);
   }
 
-  const ask = text => new Promise(ok => (tg && tg.isVersionAtLeast('6.2') ? tg.showConfirm(text, ok) : ok(confirm(text))));
+  let asking = false; // вопрос на экране
+  const ask = text => {
+    asking = true;
+    return new Promise(ok => (tg && tg.isVersionAtLeast('6.2') ? tg.showConfirm(text, ok) : ok(confirm(text)))).finally(() => (asking = false));
+  };
 
   // Запрос с записью: кнопки гаснут до ответа, ошибка видна внизу. fn возвращает текст подсказки
   async function run(fn) {
@@ -121,10 +139,10 @@
 
   /* ---------- форма ---------- */
 
-  // Чистая форма; keep — оставить дату и валюту (смена типа записи или режима)
+  // Чистая форма; keep — оставить дату и валюту (другой раздел)
   function blank(keep) {
     S.f = { date: (keep && S.f.date) || S.d.today, cur: (keep && S.f.cur) || (S.d.curs[0] || {}).name, comment: '' };
-    Object.assign(S, { edit: 0, ed: null, fix: '', pick: 0 });
+    Object.assign(S, { edit: 0, ed: null, fix: '', pick: 0, put: null, draft: null, open: {} });
   }
   const regMode = () => S.kind === 'Расход' && !S.edit && S.reg;
   const has = (key, v) => S.d[key].some(x => x.name === v);
@@ -144,6 +162,13 @@
     const d = {};
     Object.keys(S.f).forEach(k => { d[k] = NUMS.includes(k) && S.f[k] !== '' ? num(S.f[k]) : S.f[k]; });
     return d;
+  }
+
+  // В форме правки что-то изменили: поля не те, что в записи. «350» и 350, пусто и 0 — одно и то же
+  const plain = (k, v) => (NUMS.includes(k) ? num(v) : v || '');
+  function changed() {
+    const was = S.edit && (S.d.recent.find(o => o.id === S.edit) || {}).data;
+    return !!S.edit && Object.keys(S.f).some(k => !was || plain(k, S.f[k]) !== plain(k, was[k]));
   }
 
   // Подсказка под формой: курс, комиссии, потери — по мере ввода
@@ -180,13 +205,21 @@
   // кнопки списка — одни значки. Режим «Изменить» выключается повторным нажатием на ✎, нажатием на ＋ или сам после «Сохранить»/«Удалить»
   const tools = (key, add) => '<span class="tools">' + add + chip('fix', key, svg(PEN_D), S.fix === key, '', 'Изменить') + '</span>';
 
+  // Списки, кроме валют, сворачиваются: выбрали пункт — остаётся одна его плитка, нажатие на неё открывает список
+  const single = (key, items) => key !== 'curs' && S.fix !== key && !S.open[key] && items.find(x => x.on);
+  // Пункты списка — { v, label, on }, btns — его кнопки в конце. Открытый — три ряда, остальное прокруткой
+  function chips(key, items, act, k, btns) {
+    const fix = S.fix === key, one = single(key, items);
+    return `<div class="chips${one || key === 'curs' ? '' : ' roll'}${fix ? ' fixing' : ''}" data-list="${key}">` +
+      (one ? chip('unfold', key, one.label + DOWN, true) : items.map(x => chip(act, x.v, x.label, x.on, k)).join('') + btns) + '</div>';
+  }
+
   // Список из таблицы с «＋» и «✎»: в режиме «Изменить» нажатие открывает пункт в редакторе. bare — без кнопок
   function list(key, bare) {
     const L = LISTS[key], fix = S.fix === key, ed = !bare && S.ed && S.ed.key === key ? S.ed : null;
-    let h = `<div class="chips${fix ? ' fixing' : ''}">` + S.d[key].map(x => chip(fix ? 'item' : 'set', x.name, ((key === 'sources' && payIcon(x)) || esc(x.emoji ? x.emoji + ' ' : '')) + esc(x.name),
-      fix ? !!ed && ed.old === x.name : S.f[L.k] === x.name, fix ? key : L.k)).join('');
-    if (!bare) h += tools(key, chip('add', key, '＋', !!ed && !ed.old, '', 'Добавить'));
-    h += '</div>';
+    const face = x => `<span>${(key === 'sources' && payIcon(x)) || (key === 'curs' && coin(x)) || esc(x.emoji ? x.emoji + ' ' : '')}${esc(x.name)}</span>`;
+    let h = chips(key, S.d[key].map(x => ({ v: x.name, label: face(x), on: fix ? !!ed && ed.old === x.name : S.f[L.k] === x.name })),
+      fix ? 'item' : 'set', fix ? key : L.k, bare ? '' : tools(key, chip('add', key, '＋', !!ed && !ed.old, '', 'Добавить')));
     if (ed) {
       h += `<div class="row" style="margin-top:8px"><input class="emoji" data-e="emoji" autocomplete="off" enterkeyhint="done" maxlength="16" value="${esc(ed.emoji)}" placeholder="😀" aria-label="Эмодзи">` +
         done(`<input id="ed-name" data-e="name" autocomplete="off" enterkeyhint="done" value="${esc(ed.name)}" placeholder="${L.ph}">`) + '</div>' +
@@ -196,29 +229,63 @@
     return h;
   }
 
-  // «Сегодня», «Вчера», позавчера и 📅 — прозрачное поле даты поверх кнопки. В поле день перед позавчера: нажатие выбирает его
-  // и пишет на кнопке (focusin ниже), а открывшийся календарь — любую другую дату
+  const WD = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
+  const wday = iso => (/^\d{4}-\d\d-\d\d$/.test(iso || '') ? new Date(iso).getUTCDay() : NaN); // NaN — в таблицу вписали не дату
+  const ru = (iso, opts) => new Date(iso).toLocaleDateString('ru', Object.assign({ timeZone: 'UTC' }, opts));
+
+  // Календарь и шесть дней, сегодня справа; выбранный не из них — на месте самого старого. Календарь — прозрачное поле даты
+  // поверх кнопки, в нём всегда выбранная дата: закрыл, не выбрав, — она прежняя, а любая другая приходит в change
   function dateRow(label) {
-    const t = S.d.today, days = [t, shiftIso_(t, -1), shiftIso_(t, -2)], own = !days.includes(S.f.date), v = own ? S.f.date : shiftIso_(t, -3);
-    return `<label>${label}</label><div class="row dates">` + days.map((d, i) => chip('set', d, i < 2 ? ['Сегодня', 'Вчера'][i] : dmy_(d), S.f.date === d, 'date')).join('') +
-      `<div class="chip datepick${own ? ' on' : ''}">${own ? dmy_(v) : '📅'}<input type="date" data-k="date" value="${esc(v)}" aria-label="Календарь"></div></div>`;
+    const t = S.d.today, v = S.f.date, days = [5, 4, 3, 2, 1, 0].map(n => shiftIso_(t, -n)), far = !days.includes(v), ok = wday(v) >= 0;
+    const title = d => (d === t ? 'Сегодня' : d === days[4] ? 'Вчера' : cap_(ru(d, { weekday: 'long' }))) + ', ' + ru(d, { day: 'numeric', month: 'long' }) +
+      (d === v && far && d.slice(0, 4) !== t.slice(0, 4) ? ' ' + d.slice(0, 4) : ''); // у шести дней года нет и 1 января: «Вчера, 31 декабря»
+    if (far && ok) days[0] = v;
+    return `<div class="lab"><label>${label}</label><b>${ok ? title(v) : esc(v) || 'Без даты'}</b></div><div class="week">` +
+      `<div class="chip datepick">${CAL}<input type="date" data-k="date" value="${esc(v)}" aria-label="Календарь"></div>` +
+      days.map(d => chip('set', d, `<small>${WD[wday(d)]}</small>${Number(d.slice(8))}`, d === v, 'date', title(d))).join('') + '</div>';
   }
 
   const BACK = BB ? '' : '<button class="back" data-act="back" aria-label="Назад">‹</button>';
   const head = (title, tools = '') => `<div class="row head">${BACK}<h2 class="grow">${title}</h2>${tools}</div>`;
 
-  // Верх формы расхода: «Разовый» или «Регулярный», у второго — список платежей; выбрали — от него остаётся одна плитка, нажатие на неё открывает список
-  function topHtml() {
-    const picked = !S.pays && S.fix !== 'regular' && S.d.regular.find(p => p.id === S.pick);
-    const tile = (p, act, more = '') => chip(act, p.id, `<span>${esc(emoji(p.cat) + p.name)}</span>` + (p.plan ? '<b>' + esc(money(p.plan, p.cur)) + '</b>' : '') + more, S.pick === p.id);
-    return '<div class="top"><div class="seg">' + chip('mode', '', 'Разовый', !S.reg) + chip('mode', '1', 'Регулярный', S.reg) + '</div>' +
-      (!S.reg ? '' : picked ? '<div class="chips">' + tile(picked, 'pays', svg('M6 9.5l6 6 6-6')) + '</div>'
-        : `<div class="chips pays${S.fix === 'regular' ? ' fixing' : ''}">` + S.d.regular.map(p => tile(p, 'reg')).join('') +
-          tools('regular', chip('reg', 'new', '＋', S.pick === 'new', '', 'Добавить')) + '</div>') + '</div>';
+  // «Вид»: у регулярного — блок с платежами, выбрали — в нём одна плитка
+  function kindHtml() {
+    const items = S.d.regular.map(p => ({ v: p.id, label: `<span>${esc(emoji(p.cat) + p.name)}</span>` + (p.plan ? '<b>' + esc(money(p.plan, p.cur)) + '</b>' : ''), on: S.pick === p.id }));
+    return '<label>Вид</label><div class="chips">' + chip('mode', '', 'Разовый', !S.reg) +
+      chip('mode', '1', '<span>Регулярный</span>' + (!S.reg ? DOWN : single('regular', items) ? '' : UP), S.reg) + '</div>' +
+      (S.reg ? '<div class="panel">' + chips('regular', items, 'reg', '', tools('regular', chip('reg', 'new', '＋', S.pick === 'new', '', 'Добавить'))) + '</div>' : '');
   }
+
+  // Платёж p подставляет категорию, сумму с валютой и название в комментарий; null — платежа больше нет. Вписанное до платежа остаётся:
+  // комментарий и сумма, а с ней и валюта, если это не первая в списке — её могли просто не менять.
+  // own — форма без платежа, put — сразу после подстановки: по ней видно, что потом поправили руками
+  function pay(p) {
+    const f = S.f, sum = () => [num(f.amount), f.cur, f.source].join(); // к чему относится «Списано с карты»
+    if (S.put) {
+      const was = sum(), same = k => plain(k, f[k]) === plain(k, S.put[k]), own = S.own;
+      // другой платёж: поправленное под прежний ему не подходит, а вписанное ещё до прежнего — подходит
+      if (p) {
+        ['amount', 'comment'].forEach(k => (f[k] = same(k) ? own[k] : own[k] && f[k]));
+        Object.assign(f, { cur: own.cur, cat: own.cat });
+      } else [['amount', 'cur'], ['cat'], ['comment']].forEach(ks => ks.every(same) && ks.forEach(k => (f[k] = own[k])));
+      if (sum() !== was) f.charged = sum() === S.own.sum ? S.own.charged : '';
+    }
+    S.put = null;
+    if (!p) return;
+    S.own = Object.assign({ sum: sum() }, f);
+    if (!f.amount) Object.assign(f, { amount: p.plan || '', cur: p.cur });
+    else if (f.cur === S.d.curs[0].name) f.cur = p.cur;
+    Object.assign(f, { cat: p.cat, comment: f.comment || p.name });
+    if (sum() !== S.own.sum) f.charged = '';
+    S.put = Object.assign({}, f);
+  }
+
+  // Правка самого платежа занимает те же поля: форма расхода ждёт в draft
+  function endFix() { const f = S.draft; blank(); S.f = f; }
 
   function formHtml() {
     const f = S.f, k = S.kind, d = S.d;
+    if (S.view && !S.edit && !one()) S.view = 0; // открытую запись удалили здесь или в таблице
     if (S.view && !S.edit) return viewHtml(one());
     let h = k === 'Расход' ? (S.edit ? head('Изменить #' + S.edit) : '') : S.edit
       ? `<div class="row month"><h2 class="grow">Исправить #${S.edit}</h2><button class="btn small ghost" data-act="closeEdit">Закрыть</button></div>`
@@ -226,7 +293,8 @@
 
     if (k === 'Расход') {
       const card = convCur_(f);
-      h += '<div class="card">' + (S.edit ? '' : topHtml());
+      h += '<div class="card">';
+      if (S.fix === 'regular') h += kindHtml(); // правят сам платёж — полей расхода нет
       if (S.fix === 'regular' && !S.pick) return h + '<div class="hint">Нажми на платёж, чтобы изменить его</div></div>';
       if (S.fix === 'regular') {
         return h + text('name', 'Название', '', 60) + field('amount', 'Сумма') + '<div style="margin-top:8px">' + list('curs', true) + '</div>' +
@@ -234,9 +302,8 @@
           `<button id="save" class="btn" data-act="saveReg"${S.busy || !complete() ? ' disabled' : ''}>Сохранить</button>` +
           '<button class="btn danger" data-act="unreg">Удалить</button>';
       }
-      // платёж из списка подставляет категорию, валюту, сумму и своё название в комментарий; «＋» — с полем названия
-      h += (S.pick === 'new' ? text('name', 'Название платежа', 'например, Интернет', 60) : '') + dateRow('Дата') + field('amount', 'Сумма') +
-        '<div style="margin-top:8px">' + list('curs') + '</div>' +
+      h += dateRow('Дата') + field('amount', 'Сумма') + '<div style="margin-top:8px">' + list('curs') + '</div>' +
+        (S.edit ? '' : kindHtml()) + (S.pick === 'new' ? text('name', 'Название платежа', 'например, Интернет', 60) : '') +
         '<label>Чем платил</label>' + list('sources') +
         (card ? field('charged', 'Списано с карты, ' + card) : '') +
         '<label>Категория</label>' + list('cats') +
@@ -296,10 +363,7 @@
 
   /* ---------- история ---------- */
 
-  const dayTitle = iso => {
-    const wd = /^\d{4}-\d\d-\d\d$/.test(iso || '') ? new Date(iso).getUTCDay() : NaN; // NaN — в таблицу вписали не дату
-    return wd >= 0 ? (iso === S.d.today ? 'Сегодня' : ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'][wd]) + ', ' + dmy_(iso) : esc(iso) || 'Без даты';
-  };
+  const dayTitle = iso => (wday(iso) >= 0 ? (iso === S.d.today ? 'Сегодня' : WD[wday(iso)]) + ', ' + dmy_(iso) : esc(iso) || 'Без даты');
   const odd = o => !TABS.some(x => x[0] === o.type); // тип в таблице вписан с ошибкой: запись видна в «Расходе», исправить её можно только в таблице
 
   // История раздела по дням, новые сверху; пусто — записей нет. У «Залога» — возвращённые, по дню возврата: внесённые — над формой
@@ -392,10 +456,10 @@
   /* ---------- действия и запуск ---------- */
 
   const ACT = {
-    // из статистики в тот же раздел — к начатой форме, в другой раздел — к чистой; повторное нажатие закрывает исправление и карточку
+    // из статистики в тот же раздел — к начатой форме, в другой раздел — к чистой; повторное нажатие закрывает исправление и карточку без вопроса
     tab: v => {
       const stats = v === 'stats';
-      if (v === S.kind && S.tab === 'add' && (S.edit || S.view) && !S.busy) { S.view = 0; return ACT.back(); }
+      if (v === S.kind && S.tab === 'add' && (S.edit || S.view) && !S.busy) { S.view = 0; return S.edit ? ACT.closeEdit() : render(); }
       if (!stats && v !== S.kind) { Object.assign(S, { kind: v, hist: false, view: 0, y: null }); blank(!S.edit); } // дата исправляемой записи новой не нужна
       S.tab = stats ? v : 'add';
       scrollTo(0, 0); // до render: он вернёт на место в истории, если запись закрылась, пока смотрели статистику
@@ -403,36 +467,49 @@
       if (stats) loadStats();
     },
     hist: () => { S.hist = !S.hist; render(); },
-    mode: v => { S.reg = !!v; blank(true); render(); },
+    // «Разовый» и «Регулярный»: второй ещё открывает и сворачивает список, а без выбранного платежа возвращает «Разовый»
+    mode: v => {
+      if (S.fix === 'regular') endFix();
+      if (v && S.d.regular.some(p => p.id === S.pick)) return fold('regular', !S.open.regular);
+      pay(null);
+      Object.assign(S, { reg: !!v && !S.reg, pick: 0 });
+      render();
+      reveal('regular');
+    },
     // сменили валюту или карту — прежнее «Списано с карты» было в другой валюте
-    set: (v, k) => { if ((k === 'cur' || k === 'source') && S.f[k] !== v) S.f.charged = ''; S.f[k] = v; render(); },
-    pays: () => { S.pays = true; render(); $app.querySelector('.pays .on')?.scrollIntoView({ block: 'nearest' }); },
-    // платёж подставляет категорию, валюту, плановую сумму и название в комментарий; дата и «Чем платил» остаются.
-    // В режиме «Изменить» — поля самого платежа
+    set: (v, k) => {
+      if ((k === 'cur' || k === 'source') && S.f[k] !== v) S.f.charged = '';
+      S.f[k] = v;
+      const key = { cat: 'cats', source: 'sources' }[k];
+      if (key && S.ed && S.ed.key === key) S.ed = null; // список свернётся, редактор нового пункта остался бы без «＋»
+      key ? fold(key, false) : render();
+    },
+    unfold: key => fold(key, true),
+    // нажали на платёж или «＋» (new). В режиме «Изменить» — поля самого платежа
     reg: id => {
       const p = id === 'new' ? null : S.d.regular.find(x => x.id === Number(id));
-      S.pays = false;
-      if (p && p.id === S.pick && S.fix !== 'regular') return render(); // тот же платёж: введённое не трогаем
-      if (!p && S.fix) blank(true); // ＋ из режима «Изменить» — выйти из него к чистой форме
-      S.pick = p ? p.id : 'new';
-      S.ed = null;
-      S.f = S.fix === 'regular' ? { name: p.name, amount: p.plan || '', cur: p.cur, cat: p.cat }
-        : p ? { date: S.f.date, source: S.f.source, cat: p.cat, cur: p.cur, comment: p.name, amount: p.plan || '' }
-        : { date: S.f.date, source: S.f.source, cur: S.f.cur, comment: '', name: '' };
-      render();
+      if (p && S.fix === 'regular') {
+        Object.assign(S, { pick: p.id, ed: null, f: { name: p.name, amount: p.plan || '', cur: p.cur, cat: p.cat } });
+        return render();
+      }
+      if (S.fix === 'regular') endFix(); // ＋ из режима «Изменить» — выйти из него
+      if (p && p.id === S.pick) return fold('regular', false); // тот же платёж: введённое не трогаем
+      pay(p);
+      Object.assign(S, { pick: p ? p.id : 'new', ed: null, open: {} });
+      fold('regular', false);
       if (!p) document.querySelector('input[data-k="name"]').focus();
     },
     saveReg: () => run(async () => {
       const id = S.pick, r = await api('saveRegular', { id, data: payload() });
       setData(r);
-      blank(true);
+      endFix();
       return 'Платёж «' + r.regular.find(p => p.id === id).name + '» сохранён';
     }),
     unreg: () => {
       const p = S.d.regular.find(x => x.id === S.pick);
       ask('Удалить «' + p.name + '» из регулярных платежей? Записанные расходы останутся.').then(yes => yes && run(async () => {
         setData(await api('removeRegular', { id: p.id }));
-        blank(true);
+        endFix();
         return '«' + p.name + '» удалён из регулярных';
       }));
     },
@@ -445,10 +522,12 @@
     },
     fix: key => {
       const on = S.fix !== key;
-      if (key === 'regular') blank(true); // из правки платежа — обратно к чистой форме расхода
+      if (S.fix === 'regular') endFix();
+      else if (key === 'regular') { pay(null); const f = S.f; blank(); S.draft = f; }
       S.fix = on ? key : '';
       S.ed = null;
       render();
+      reveal(key); // у платежей поля расхода над списком пропадают и возвращаются
     },
     item: (name, key) => { const x = S.d[key].find(y => y.name === name); S.ed = { key, old: x.name, name: x.name, emoji: x.emoji }; render(); },
     saveItem: () => {
@@ -456,25 +535,26 @@
       run(async () => {
         const r = await api('saveItem', { list: ed.key, old: ed.old, name: ed.name, emoji: ed.emoji });
         setData(r);
-        if (!ed.old || S.f[L.k] === ed.old) S.f[L.k] = r.name; // новый — сразу выбран, переименованный остаётся выбранным
-        Object.assign(S, { ed: null, fix: '' });
+        if (!ed.old) S.f[L.k] = r.name; // новый — сразу выбран, переименованный остаётся выбранным
+        else [S.f, S.own, S.put].forEach(f => { if (f && f[L.k] === ed.old) f[L.k] = r.name; });
+        Object.assign(S, { ed: null, fix: '', open: {} });
         return L.what[0] + ' «' + r.name + '» ' + (ed.old ? 'сохранен' : 'добавлен') + L.what[1];
-      });
+      }).then(() => reveal(ed.key));
     },
     delItem: () => {
       const ed = S.ed, L = LISTS[ed.key];
       ask('Удалить «' + ed.old + '» из списка? Старые записи останутся как есть.').then(yes => yes && run(async () => {
         setData(await api('removeItem', { list: ed.key, name: ed.old }));
         if (S.f[L.k] === ed.old) S.f[L.k] = '';
-        Object.assign(S, { ed: null, fix: '' });
+        Object.assign(S, { ed: null, fix: '', open: {} });
         return L.what[0] + ' «' + ed.old + '» удален' + L.what[1];
-      }));
+      }).then(() => reveal(ed.key)));
     },
     save: () => run(save),
     open: id => {
       const o = S.d.recent.find(x => x.id === Number(id)), exp = S.kind === 'Расход';
       if (!o || !(exp ? opens(o) : o.data)) return render(); // отменили или удалили в другом месте, а строка на экране старая
-      S.y = scrollY;
+      S.y = $app.querySelector('[data-act=hist]').getBoundingClientRect().top;
       if (!exp) return ACT.edit(id);
       S.view = o.id;
       render();
@@ -482,12 +562,18 @@
     },
     edit: id => {
       const o = S.d.recent.find(x => x.id === Number(id));
-      Object.assign(S, { f: Object.assign({}, o.data), edit: o.id, ed: null, fix: '', pick: 0 });
+      Object.assign(S, { f: Object.assign({}, o.data), edit: o.id, ed: null, fix: '', pick: 0, open: {} });
       render();
       scrollTo(0, 0);
     },
     closeEdit: () => { blank(); scrollTo(0, 0); render(); },
-    back: () => { if (S.edit) return ACT.closeEdit(); S.view = 0; render(); },
+    // кнопка «Назад» и смахивание. «Отмена» и «Закрыть» — closeEdit, без вопроса
+    back: () => {
+      if (changed()) return ask('Закрыть без сохранения? Изменения пропадут.').then(yes => yes && ACT.closeEdit());
+      if (S.edit) return ACT.closeEdit();
+      S.view = 0;
+      render();
+    },
     cancelOp: id => ask('Отменить запись #' + id + '? Её комиссии тоже отменятся.').then(yes => yes && run(async () => {
       setData(await api('cancelOp', { id: Number(id) }));
       if (S.edit) blank(); // из карточки расхода — начатая новая запись остаётся
@@ -509,12 +595,35 @@
     done: () => document.activeElement.blur(),
   };
 
-  // Список платежей прокручен не до конца — у этого края он тает
+  // Список прокручен не до конца — у этого края он тает
   const fade = el => { el.classList.toggle('up', el.scrollTop > 0); el.classList.toggle('down', el.scrollTop + el.clientHeight < el.scrollHeight - 1); };
-  document.addEventListener('scroll', e => e.target.classList?.contains('pays') && fade(e.target), true);
+  document.addEventListener('scroll', e => e.target.classList?.contains('roll') && fade(e.target), true);
+
+  // Список открылся или свернулся: выбранный пункт и сам список — на экране. Если они и так видны, страница стоит на месте
+  function reveal(key) {
+    const el = $app.querySelector(`[data-list=${key}]`);
+    el?.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+    el?.scrollIntoView({ block: 'nearest' });
+  }
+  function fold(key, open) { S.open[key] = open; render(); reveal(key); }
+
+  // Экран по состоянию S — в el: это $app или предыдущий экран под смахиванием. scroller — что прокручивать
+  function draw(el, scroller) {
+    const y = {};
+    el.querySelectorAll('.roll').forEach(x => (y[x.dataset.list] = x.scrollTop));
+    el.innerHTML = S.tab === 'stats' ? statsHtml() : formHtml();
+    el.querySelectorAll('.roll').forEach(x => { x.scrollTop = y[x.dataset.list] || 0; fade(x); });
+    if (S.busy) el.querySelectorAll('button').forEach(b => (b.disabled = true));
+    else if (S.stale) el.querySelectorAll(STALE).forEach(b => (b.disabled = true));
+    if (S.y == null || S.edit || S.view || S.tab !== 'add') return;
+    // запись закрыли — на то же место в истории. Считаем от кнопки «История»: форма над ней могла стать короче или длиннее
+    const more = el.querySelector('[data-act=hist]');
+    if (more) scroller.scrollTop += more.getBoundingClientRect().top - S.y;
+    S.y = null;
+  }
 
   function render() {
-    if (S.view && !S.edit && !one()) S.view = 0; // открытую запись удалили здесь или в таблице
+    drop();
     document.querySelectorAll('nav button').forEach(b => {
       const v = b.dataset.v;
       const on = v === (S.tab === 'stats' ? S.tab : S.kind);
@@ -522,14 +631,74 @@
       b.setAttribute('aria-current', on);
       b.disabled = S.busy && v !== 'stats' && v !== S.kind; // идёт запись: другой раздел стёр бы форму, а при ошибке ввод должен остаться
     });
-    const pays = () => $app.querySelector('.pays'), y = pays()?.scrollTop;
-    $app.innerHTML = S.tab === 'stats' ? statsHtml() : formHtml();
-    if (pays()) { pays().scrollTop = y || 0; fade(pays()); }
-    if (S.busy) $app.querySelectorAll('button').forEach(b => (b.disabled = true));
-    else if (S.stale) $app.querySelectorAll(STALE).forEach(b => (b.disabled = true));
+    draw($app, document.scrollingElement);
     if (BB) BB[S.view && S.tab === 'add' ? 'show' : 'hide']();
-    if (S.y != null && !S.edit && !S.view && S.tab === 'add') { scrollTo(0, S.y); S.y = null; } // запись закрыли — на то же место в истории
+    // где есть смахивание, Telegram не тянет окно вниз за пальцем, который пошёл наискось
+    if (tg && tg.isVersionAtLeast('7.7')) tg[S.tab === 'add' && (S.edit || S.view) ? 'disableVerticalSwipes' : 'enableVerticalSwipes']();
   }
+
+  /* ---------- смахивание назад ---------- */
+
+  // Касание, которое может стать смахиванием: x, y, t — где и когда началось; dx — на сколько уехал экран; under — предыдущий экран под ним;
+  // free — палец убрали, экран доезжает сам
+  let drag = null;
+
+  // Под экраном — то, что покажет «Назад»
+  function lift() {
+    const was = Object.assign({}, S), under = drag.under = document.createElement('main');
+    under.className = 'under';
+    under.inert = true;
+    document.body.append(under);
+    if (S.edit) blank(); else S.view = 0;
+    draw(under, under);
+    Object.assign(S, was);
+    document.body.classList.add('swipe');
+  }
+
+  function drop() {
+    if (drag?.under) {
+      drag.under.remove();
+      document.body.classList.remove('swipe');
+      $app.style.transform = '';
+    }
+    drag = null;
+  }
+
+  const move = x => ($app.style.transform = `translateX(${x}px)`);
+
+  // Палец убрали. back — хватило, чтобы вернуться; изменённая форма сначала встаёт на место, потом ACT.back спрашивает
+  async function release(back) {
+    if (!drag || drag.free) return;
+    if (!drag.under) { drag = null; return; }
+    drag.free = true;
+    const away = back && !changed(), from = $app.style.transform;
+    if (away) S.busy = true; // ещё одно «Назад», пока экран уезжает, закрыло бы и следующий
+    await $app.animate({ transform: [from, move(away ? innerWidth : 0)] }, { duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 200, easing: 'ease-out' }).finished;
+    if (away) S.busy = false;
+    drop();
+    if (back && !asking) ACT.back();
+  }
+
+  document.addEventListener('touchstart', e => {
+    if (e.touches.length > 1) return release(false);
+    if (e.target.matches('input:focus')) return; // в поле, где печатают, палец листает текст и двигает курсор
+    if (!S.busy && !asking && !drag?.under && S.tab === 'add' && (S.edit || S.view)) drag = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: e.timeStamp, dx: 0 };
+  }, { passive: true });
+  document.addEventListener('touchmove', e => {
+    if (!drag || drag.free) return;
+    const dx = e.touches[0].clientX - drag.x, dy = Math.abs(e.touches[0].clientY - drag.y);
+    if (!drag.under) {
+      if (Math.hypot(dx, dy) < 6) return; // решаем раньше, чем iPhone начнёт прокрутку (около 10px): потом её не остановить
+      if (dx <= dy || !e.cancelable) { drag = null; return; }
+      lift();
+    }
+    e.preventDefault();
+    drag.dx = Math.max(0, dx);
+    move(drag.dx);
+  }, { passive: false });
+  // дальше трети экрана или быстрым коротким движением
+  document.addEventListener('touchend', e => release(!!drag && (drag.dx > innerWidth / 3 || (drag.dx > 40 && drag.dx / (e.timeStamp - drag.t) > .4))));
+  document.addEventListener('touchcancel', () => release(false));
 
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-act]');
@@ -560,16 +729,6 @@
   document.addEventListener('change', e => {
     if (e.target.type === 'date') { S.f.date = e.target.value || S.f.date; render(); } // «Очистить» в календаре iPhone — дата прежняя
   });
-  // нажатие на календарь выбирает его дату без перерисовки: она закрыла бы календарь, который открылся этим же нажатием
-  document.addEventListener('focusin', e => {
-    const el = e.target;
-    if (el.type !== 'date' || S.f.date === el.value) return;
-    S.f.date = el.value;
-    el.closest('.row').querySelectorAll('.chip.on').forEach(c => c.classList.remove('on'));
-    el.parentNode.classList.add('on');
-    el.parentNode.firstChild.nodeValue = dmy_(el.value); // вместо 📅
-    refresh();
-  });
 
   async function start() {
     document.querySelector('nav').innerHTML = TABS.map(([v, label]) => `<button data-act="tab" data-v="${v}">${icon(v)}${label}</button>`).join('');
@@ -581,7 +740,7 @@
       const scheme = () => (document.documentElement.style.colorScheme = tg.colorScheme);
       scheme();
       tg.onEvent('themeChanged', scheme);
-      if (BB) BB.onClick(() => { if (!S.busy) ACT.back(); });
+      if (BB) BB.onClick(() => { if (!S.busy && !asking) ACT.back(); });
     }
     if (!API) await loadScript('mock.js');
     const fresh = api('load'), old = cached();
@@ -603,7 +762,7 @@
     const was = S.d.today;
     Object.assign(S, { d, stale: false });
     keep(d);
-    if (!S.edit && S.f.date === was) S.f.date = d.today; // дату за это время поменять не могли: ставим настоящее «Сегодня»
+    if (!S.edit) [S.f, S.draft].forEach(f => { if (f && f.date === was) f.date = d.today; }); // дату за это время поменять не могли: ставим настоящее «Сегодня»
     if (S.month === was.slice(0, 7)) S.month = d.today.slice(0, 7);
     // печатают в поле — не перерисовываем, иначе закроется клавиатура: оживляем кнопки, свежие списки покажет следующее нажатие
     if (d.today === was && document.activeElement.tagName === 'INPUT') { $app.querySelectorAll(STALE).forEach(b => (b.disabled = false)); refresh(); }
@@ -620,6 +779,8 @@
   }
 
   start().catch(e => {
+    drop();
+    S.edit = S.view = 0; // смахивать с экрана ошибки некуда
     document.querySelector('nav').hidden = true; // могла быть видна с данными прошлого запуска
     if (BB) BB.hide();
     $app.innerHTML = `<div class="card">Не загрузилось: ${esc(e.message || e)}<br><br><button class="btn" data-act="reload">Повторить</button></div>`;
